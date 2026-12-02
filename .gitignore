@@ -1,0 +1,26 @@
+# 密钥与个人配置
+.env
+.env.*
+!.env.example
+runtime/settings.json
+runtime/last.json
+
+# 生成图片与个人状态/缓存
+runtime/outputs/*
+!runtime/outputs/.gitkeep
+runtime/data/caches/
+runtime/data/temp/
+runtime/data/state/favorites.json
+runtime/data/state/image-meta.json
+runtime/data/state/last-user-prompts.json
+runtime/data/state/bg_state.json
+runtime/data/state/plugin_values.json
+runtime/data/state/prompt_library.json
+runtime/data/state/studio-profiles/covers/
+
+# Python / 系统杂项
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+ops-backups/

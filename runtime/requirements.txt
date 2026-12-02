@@ -1,0 +1,24 @@
+fastapi>=0.110.0
+uvicorn>=0.29.0
+python-multipart>=0.0.9
+loguru>=0.7.2
+pydantic-settings>=2.2.1
+requests>=2.31.0
+Pillow>=10.3.0
+numpy>=1.26.0
+ujson>=5.9.0
+rich>=13.7.0
+send2trash>=1.8.2
+psutil>=5.9.0
+playsound==1.2.2
+gitpython>=3.1.40
+gradio-client>=1.0.0
+brotli>=1.1.0
+translators>=6.0.4  # 在线翻译多源免费接口 (搜狗/有道/阿里/彩云/腾讯等, 无需 API Key)
+pystray>=0.19.5  # 系统托盘图标 (打开/重启/关闭 右键菜单)
+# 预装插件与中转所需依赖
+httpx>=0.27.0
+openpyxl>=3.1.0
+matplotlib>=3.8.0
+scipy>=1.12.0
+piexif>=1.1.3

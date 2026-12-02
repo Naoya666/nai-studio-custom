@@ -1,0 +1,44 @@
+{
+    "anr_plugin_image_encrypt": {
+        "name": "anr_plugin_image_encrypt",
+        "description": "[Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的图片混淆插件",
+        "url": "https://github.com/zhulinyv/anr_plugin_image_encrypt",
+        "author": "[zhulinyv](https://github.com/zhulinyv)"
+    },
+    "anr_plugin_auto_mosaics": {
+        "name": "anr_plugin_auto_mosaics",
+        "description": "[Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的批量打码插件",
+        "url": "https://github.com/zhulinyv/anr_plugin_auto_mosaics",
+        "author": "[zhulinyv](https://github.com/zhulinyv)"
+    },
+    "anr_plugin_stories_to_images": {
+        "name": "anr_plugin_stories_to_images",
+        "description": "[Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的推文生图插件",
+        "url": "https://github.com/zhulinyv/anr_plugin_stories_to_images",
+        "author": "[zhulinyv](https://github.com/zhulinyv)"
+    },
+    "anr_plugin_random_artists": {
+        "name": "anr_plugin_random_artists",
+        "description": "[Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的随机画风插件",
+        "url": "https://github.com/zhulinyv/anr_plugin_random_artists",
+        "author": "[zhulinyv](https://github.com/zhulinyv)"
+    },
+    "anr_plugin_video_to_frames": {
+        "name": "anr_plugin_video_to_frames",
+        "description": "[Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的视频处理插件",
+        "url": "https://github.com/zhulinyv/anr_plugin_video_to_frames",
+        "author": "[zhulinyv](https://github.com/zhulinyv)"
+    },
+    "anr_plugin_image_compression": {
+        "name": "anr_plugin_image_compression",
+        "description": "[Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的图片压缩插件",
+        "url": "https://github.com/zhulinyv/anr_plugin_image_compression",
+        "author": "[zhulinyv](https://github.com/zhulinyv)"
+    },
+    "anr_plugin_image_tools": {
+        "name": "anr_plugin_image_tools",
+        "description": "[Auto-NovelAI-Refactor](https://github.com/zhulinyv/Auto-NovelAI-Refactor) 的图片工具插件",
+        "url": "https://github.com/zhulinyv/anr_plugin_image_tools",
+        "author": "[zhulinyv](https://github.com/zhulinyv)"
+    }
+}

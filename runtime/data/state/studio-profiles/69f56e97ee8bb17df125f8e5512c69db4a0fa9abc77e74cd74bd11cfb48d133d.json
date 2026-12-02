@@ -1,0 +1,1 @@
+{"name": "V5 Full · 23 步", "positive": "", "negative": "", "model": "nai-diffusion-5-full", "sampler": "k_dpmpp_2m_sde", "steps": 23, "guidance": 7.5, "rescale": 0.0, "starred": false}
