@@ -11,7 +11,7 @@
 // ============================================================
 import { $, $$, el, clear, toast, confirmDialog, inputDialog, wireAutocomplete, wildcardsButton } from "../ui.js";
 import { get, post, del, imageUrl } from "../api.js";
-import { getCurrentOutputImage } from "./generate.js?v=20261203y";
+import { getCurrentOutputImage } from "./generate.js?v=20261203z";
 import { builtinPromptGroups, LEGACY_CATEGORY_NAMES } from "../data/builtinPrompts.js";
 
 let S = null;

@@ -14,13 +14,13 @@ import { $, $$, el, bus, toast, confirmDialog, choiceDialog, initFancySelects, p
 // 而 ESM 先求值被导入模块, 注册表若定义在本文件会命中 TDZ (整页崩)。
 import { onViewLeave, runViewCleanups } from "./viewLifecycle.js";
 
-import * as generateView from "./views/generate.js?v=20261203y";
+import * as generateView from "./views/generate.js?v=20261203z";
 import * as directorView from "./views/director.js";
 import * as upscaleView from "./views/upscale.js";
-import * as pnginfoView from "./views/pnginfo.js?v=20261203y";
+import * as pnginfoView from "./views/pnginfo.js?v=20261203z";
 import * as selectorView from "./views/selector.js";
-import * as browseView from "./views/gallery.js?v=20261203y";
-import * as pluginsView from "./views/plugins.js?v=20261203y";
+import * as browseView from "./views/gallery.js?v=20261203z";
+import * as pluginsView from "./views/plugins.js?v=20261203z";
 import * as settingsView from "./views/settings.js";
 import * as sponsorView from "./views/sponsor.js";
 import "./wildcardsModal.js"; // Wildcards 全屏弹窗: 全局点击委托 + 按钮处理

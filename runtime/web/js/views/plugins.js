@@ -5,7 +5,7 @@ import { $, $$, el, clear, toast, bus, makeField, closeToastNode } from "../ui.j
 import { get, post, imageUrl, openDir, waitBackendBack } from "../api.js";
 import { gallery } from "../components.js";
 import { drawBetaChart } from "../dist_chart.js";
-import { attachRaCountControl, attachRaStatusBar, updateRaPreviewTools, enhanceRaPromptFields, stripMutedTags } from "../components/randomArtistsEnhance.js?v=20261203y";
+import { attachRaCountControl, attachRaStatusBar, updateRaPreviewTools, enhanceRaPromptFields, stripMutedTags } from "../components/randomArtistsEnhance.js?v=20261203z";
 
 let S = null;
 

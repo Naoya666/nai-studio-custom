@@ -25,19 +25,32 @@ const RATING_LABEL = {
 };
 
 function openImageLightbox(src, title) {
-  const ov = el("div", { class: "sp-lightbox" });
-  const box = el("div", { class: "sp-lightbox-box" }, [
-    el("img", { class: "sp-lightbox-img", src, alt: title || "" }),
-    el("div", { class: "sp-lightbox-cap", text: title || "" }),
-  ]);
+  const ov = el("div", {
+    class: "db-lightbox",
+    style: "position:fixed;inset:0;z-index:10100;background:rgba(15,23,42,0.84);backdrop-filter:blur(4px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;cursor:zoom-out;",
+  });
+  const img = el("img", {
+    src,
+    alt: title || "",
+    style: "max-width:92vw;max-height:84vh;object-fit:contain;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,0.45);background:rgba(255,255,255,0.04);",
+  });
+  const cap = el("div", {
+    text: (title ? title + " · " : "") + "点击任意处或按 Esc 关闭",
+    style: "color:#e2e8f0;font-size:12.5px;font-weight:600;text-shadow:0 1px 4px rgba(0,0,0,0.6);",
+  });
   const close = () => {
     ov.remove();
-    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("keydown", onKey, true);
   };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
-  ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
-  document.addEventListener("keydown", onKey);
-  ov.append(box);
+  const onKey = (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+    }
+  };
+  ov.addEventListener("click", close);
+  document.addEventListener("keydown", onKey, true);
+  ov.append(img, cap);
   document.body.append(ov);
 }
 

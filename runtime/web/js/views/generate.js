@@ -14,10 +14,10 @@ import { get, post, imageUrl, fetchLast, openDir, uploadFiles } from "../api.js"
 import { gallery, imageEditor, roleList, characterRegionPicker } from "../components.js";
 import { openWildcardsModal } from "../wildcardsModal.js";
 
-import {profilePanel} from "../styleProfiles.js?v=20261203y";
-import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261203y";
-import { wireAtWildcards } from "../components/atWildcards.js?v=20261203y";
-import { openDanbooruModal } from "../components/danbooruModal.js?v=20261203y";
+import {profilePanel} from "../styleProfiles.js?v=20261203z";
+import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261203z";
+import { wireAtWildcards } from "../components/atWildcards.js?v=20261203z";
+import { openDanbooruModal } from "../components/danbooruModal.js?v=20261203z";
 let style;
 function attachProfiles(card) {
   style = profilePanel(C, applyModelChange, scheduleEstimate);
@@ -2346,8 +2346,8 @@ function wireOutputActions() {
   sendPnginfoBtn.addEventListener("click", async () => {
     if (!lastOutputPath) return;
     const path = lastOutputPath;
-    const { showView } = await import("../app.js?v=20261203y");
-    const pnginfoMod = await import("./pnginfo.js?v=20261203y");
+    const { showView } = await import("../app.js?v=20261203z");
+    const pnginfoMod = await import("./pnginfo.js?v=20261203z");
     await showView("pnginfo");
     // openWithImage: 渲染完成后经模块命名空间实时取用 (pnginfoPicker 是 export let, 首渲染才赋值),
     // 并强制切回"读取信息"页签 —— 否则上次停留的反推/抹除页签会一直显示旧图片, 看起来像"发送了以前的图"

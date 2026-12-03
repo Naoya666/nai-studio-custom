@@ -4,8 +4,8 @@
 import { el, clear, toast, imageDropZone, copyText } from "../ui.js";
 import { post } from "../api.js";
 import { renderTabs } from "../components.js";
-import { setGenerateState, getC, stripTextSection } from "./generate.js?v=20261203y";
-import { showView } from "../app.js?v=20261203y";
+import { setGenerateState, getC, stripTextSection } from "./generate.js?v=20261203z";
+import { showView } from "../app.js?v=20261203z";
 
 let S = null;
 

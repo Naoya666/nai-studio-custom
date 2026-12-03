@@ -7,9 +7,9 @@
 // ============================================================
 import { $$, el, clear, toast, bus, wildcardsButton } from "../ui.js";
 import { post, imageUrl } from "../api.js";
-import { attachTagCapsules, stripMutedTags } from "./tagCapsules.js?v=20261203y";
-import { wireAtWildcards } from "./atWildcards.js?v=20261203y";
-import { openDanbooruModal } from "./danbooruModal.js?v=20261203y";
+import { attachTagCapsules, stripMutedTags } from "./tagCapsules.js?v=20261203z";
+import { wireAtWildcards } from "./atWildcards.js?v=20261203z";
+import { openDanbooruModal } from "./danbooruModal.js?v=20261203z";
 
 export { stripMutedTags };
 
