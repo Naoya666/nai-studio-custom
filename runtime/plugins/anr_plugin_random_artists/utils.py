@@ -174,6 +174,83 @@ def random_line_skip_blank(text: str):
     return random.choice(lines) if lines else ""
 
 
+
+
+def _norm_artist_key(raw: str) -> str:
+    s = str(raw or "").strip()
+    if s.lower().startswith("artist:"):
+        s = s[7:].strip()
+    return " ".join(s.lower().split())
+
+
+def _parse_artist_lines(text: str) -> list[str]:
+    out = []
+    seen = set()
+    for line in str(text or "").splitlines():
+        clean = line.strip()
+        if clean.lower().startswith("artist:"):
+            clean = clean[7:].strip()
+        if not clean:
+            continue
+        k = _norm_artist_key(clean)
+        if k and k not in seen:
+            seen.add(k)
+            out.append(clean)
+    return out
+
+
+def _load_live_lock_ban(fallback_locked: str, fallback_banned: str) -> tuple[list[str], set[str]]:
+    """每次抽盲盒前动态读取 plugin_values.json，使预览区点锁/拉黑在下一张图立即生效。"""
+    locked_raw = fallback_locked
+    banned_raw = fallback_banned
+    try:
+        from utils.paths import STATE_DIR
+        pv_path = STATE_DIR / "plugin_values.json"
+        if pv_path.exists():
+            data = json.load(open(pv_path, "r", encoding="utf-8"))
+            arts = (data or {}).get("anr_plugin_random_artists", {}).get("artists", {})
+            if isinstance(arts, dict):
+                if "locked_artists" in arts:
+                    locked_raw = arts.get("locked_artists", "") or ""
+                if "banned_artists" in arts:
+                    banned_raw = arts.get("banned_artists", "") or ""
+    except Exception:
+        pass
+    banned_list = _parse_artist_lines(banned_raw)
+    banned_set = {_norm_artist_key(x) for x in banned_list}
+    locked_list = [x for x in _parse_artist_lines(locked_raw) if _norm_artist_key(x) not in banned_set]
+    return locked_list, banned_set
+
+
+def _select_artists_with_lock_ban(
+    artists_area: str,
+    min_num: int,
+    max_num: int,
+    locked_list: list[str],
+    banned_set: set[str],
+) -> list[str]:
+    locked_keys = {_norm_artist_key(x) for x in locked_list}
+    pool = []
+    seen_pool = set()
+    for line in str(artists_area or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        k = _norm_artist_key(s)
+        if not k or k in banned_set or k in locked_keys or k in seen_pool:
+            continue
+        seen_pool.add(k)
+        pool.append(s)
+    lo = max(1, int(min_num))
+    hi = max(lo, int(max_num))
+    target_num = random.randint(lo, hi)
+    need_random = max(0, target_num - len(locked_list))
+    picked = list(locked_list)
+    if pool and need_random > 0:
+        picked.extend(random.sample(pool, min(need_random, len(pool))))
+    return picked or [""]
+
+
 # ---------------------------------------------------------------- 生图
 
 
@@ -220,17 +297,24 @@ def generate_random_artists(values: dict):
     use_parentheses = values.get("use_parentheses", ["使用[]", "使用{}"])
     add_artist = values.get("add_artist", False)
     vibe_file = values.get("vibe_file", None)
+    init_locked_artists = values.get("locked_artists", "") or ""
+    init_banned_artists = values.get("banned_artists", "") or ""
+    try:
+        generate_count = max(0, int(values.get("generate_count", 4)))
+    except Exception:
+        generate_count = 4
 
     os.makedirs("./outputs", exist_ok=True)
     reset_stop()  # 重置本任务的停止信号 (生图队列按任务独立管理)
 
     count = 0
-    while count < 1000:
+    limit_n = 1000 if generate_count <= 0 else generate_count
+    while count < limit_n:
         if check_stop():
             logger.warning("已停止生成!")
             break
         count += 1
-        logger.info("正在生成图片...")
+        logger.info(f"正在生成第 {count}/{limit_n} 张..." if generate_count > 0 else f"正在生成第 {count} 张 (无限模式)...")
 
         _positive_input = (
             "fur dataset, " + artists_positive
@@ -238,11 +322,10 @@ def generate_random_artists(values: dict):
             else artists_positive
         )  # 临时变量, 不污染 artists_positive (与 src/generate_images.py:362-366 的正确写法对齐)
 
-        lines = artists_area.splitlines()
-        non_blank_artists = [line.strip() for line in lines if line.strip()] or [""]
-        target_num = random.randint(min_artists_num, max_artists_num)
-        actual_num = min(target_num, len(non_blank_artists))
-        selected = random.sample(non_blank_artists, actual_num)
+        live_locked, live_banned = _load_live_lock_ban(init_locked_artists, init_banned_artists)
+        selected = _select_artists_with_lock_ban(
+            artists_area, min_artists_num, max_artists_num, live_locked, live_banned
+        )
         artists_string = ""
 
         for artist in selected:
@@ -462,6 +545,8 @@ def generate_random_artists(values: dict):
             logger.info("正在重试...")
 
         yield artists_string, path
+        if count >= limit_n:
+            break
         # 图与图之间冷却: 尊重配置设置的冷却时间 (与主生成器多图间隔一致), 期间可随时停止
         sleep_for_cool(env.cool_time)
 

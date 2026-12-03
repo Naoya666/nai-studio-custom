@@ -1,5 +1,5 @@
 import {get, post} from "./api.js";
-import {el, clear, toast} from "./ui.js";
+import {el, clear, toast, bus} from "./ui.js";
 import {openLightbox} from "./components/lightbox.js";
 
 const STYLE_STOPWORDS = new Set([
@@ -13,22 +13,26 @@ const STYLE_STOPWORDS = new Set([
 function cleanDisplayName(rawName) {
   const s = String(rawName || "").trim();
   const stripped = s
-    .replace(/^\s*NAI\s*(?:4\.5|5)(?:\s*(?:优先|原文标注))?\s*[|｜]\s*/i, "")
+    .replace(/^\s*(?:NAI\s*(?:4\.5|5)(?:\s*(?:优先|原文标注))?|两版待测)\s*[|｜]\s*/i, "")
     .replace(/\s*[|｜]\s*/g, " · ")
     .trim();
   return stripped || s;
 }
 
 /** 提取模型版本信息用于统一徽章展示 */
-function modelTagInfo(model) {
-  const m = String(model || "");
+function modelTagInfo(modelOrProfile) {
+  if (modelOrProfile && typeof modelOrProfile === "object") {
+    if (modelOrProfile.dual_model) return { text: "4.5 / 5", cls: "sp-m-dual", code: "dual" };
+    modelOrProfile = modelOrProfile.model;
+  }
+  const m = String(modelOrProfile || "");
   if (m.startsWith("nai-diffusion-5")) return { text: "NAI 5", cls: "sp-m-5", code: "5" };
   if (m.startsWith("nai-diffusion-4-5")) return { text: "NAI 4.5", cls: "sp-m-45", code: "4.5" };
   return { text: "其它", cls: "sp-m-other", code: "other" };
 }
 
-function makeModelPill(model) {
-  const info = modelTagInfo(model);
+function makeModelPill(modelOrProfile) {
+  const info = modelTagInfo(modelOrProfile);
   return el("span", { class: `sp-model-pill ${info.cls}`, text: info.text });
 }
 
@@ -161,10 +165,17 @@ export function profilePanel(controls, applyModel, estimate) {
   const clearCoverBtn = el("button", {
     type: "button",
     class: "sp-mini-btn sp-mini-danger hidden",
-    text: "🗑️ 清封面",
+    text: "🖼️ 清封面",
     title: "清除当前画风的预览封面图",
   });
-  const actionRow = el("div", {class: "sp-actions"}, [starBtn, similarBtn, clearCoverBtn]);
+  const deleteProfileBtn = el("button", {
+    type: "button",
+    class: "sp-mini-btn sp-mini-danger",
+    text: "🗑️ 删除预设",
+    title: "永久删除当前选中的画风预设（含绑定封面）",
+  });
+  deleteProfileBtn.disabled = true;
+  const actionRow = el("div", {class: "sp-actions"}, [starBtn, similarBtn, clearCoverBtn, deleteProfileBtn]);
 
   const coverBox = el("div", {class: "sp-cover-box hidden"});
   const similarBox = el("div", {class: "sp-similar-box hidden"});
@@ -172,7 +183,13 @@ export function profilePanel(controls, applyModel, estimate) {
   const name = el("input", {placeholder: "预设名称"});
   const positive = el("textarea", {placeholder: "固定正面提示词"});
   const negative = el("textarea", {placeholder: "固定负面提示词"});
-  const save = el("button", {type: "button", class: "btn btn-primary btn-sm", style: "justify-self:end;width:auto;margin-top:.15rem;", text: "💾 保存画风与当前采样参数"});
+  const dualCb = el("input", {type: "checkbox"});
+  const dualLabel = el("label", {class: "sp-dual-check", title: "勾选后该画风在 NAI 5 和 NAI 4.5 两个分类下都能选，并自动匹配当前模型推荐采样参数"}, [
+    dualCb,
+    el("span", {text: "4.5 / 5 两版通用"}),
+  ]);
+  const save = el("button", {type: "button", class: "btn btn-primary btn-sm", style: "width:auto;", text: "💾 保存画风与当前采样参数"});
+  const saveRow = el("div", {class: "sp-save-row"}, [dualLabel, save]);
   const fields = {model:"model", steps:"steps", sampler:"sampler", guidance:"scale", rescale:"cfgRescale"};
 
   let entries = [];
@@ -228,7 +245,7 @@ export function profilePanel(controls, applyModel, estimate) {
       class: "sp-opt" + (p.name === activeName ? " active" : ""),
       title: clean,
     }, [
-      makeModelPill(p.model),
+      makeModelPill(p),
       el("span", {class: "sp-opt-name", text: clean}),
       rightNodes.length ? el("span", {class: "sp-opt-right"}, rightNodes) : null,
     ]);
@@ -290,7 +307,7 @@ export function profilePanel(controls, applyModel, estimate) {
     const p = matches.some(item => item.name === activeName) ? currentProfile() : null;
     if (p) {
       triggerBody.append(
-        makeModelPill(p.model),
+        makeModelPill(p),
         el("span", {class: "sp-trigger-name", text: (p.starred ? "⭐ " : "") + cleanDisplayName(p.name)}),
       );
     } else {
@@ -327,6 +344,7 @@ export function profilePanel(controls, applyModel, estimate) {
     const p = currentProfile();
     starBtn.disabled = !p;
     similarBtn.disabled = !p;
+    deleteProfileBtn.disabled = !p;
     if (!p) {
       starBtn.textContent = "☆ 收藏置顶";
       starBtn.classList.remove("active");
@@ -361,7 +379,7 @@ export function profilePanel(controls, applyModel, estimate) {
         thumb,
         el("div", {class: "sp-cover-meta"}, [
           el("div", {class: "sp-cover-title-row"}, [
-            makeModelPill(p.model),
+            makeModelPill(p),
             el("span", {class: "sp-cover-name", text: cleanDisplayName(p.name)}),
           ]),
           el("div", {class: "sp-cover-sub", text: subText}),
@@ -417,7 +435,7 @@ export function profilePanel(controls, applyModel, estimate) {
         thumbNode,
         el("div", {class: "sp-sim-info"}, [
           el("div", {class: "sp-sim-top"}, [
-            makeModelPill(item.model),
+            makeModelPill(item),
             el("span", {class: "sp-sim-name", text: (item.starred ? "⭐ " : "") + clean}),
             el("span", {class: "sp-sim-score", text: `${r.score}%`}),
           ]),
@@ -429,7 +447,7 @@ export function profilePanel(controls, applyModel, estimate) {
           onlyStarred = false;
           starFilterBtn.classList.remove("active");
         }
-        if (modelFilter !== "all" && modelTagInfo(item.model).code !== modelFilter) {
+        if (modelFilter !== "all" && !item.dual_model && modelTagInfo(item).code !== modelFilter) {
           modelFilter = "all";
           for (const [k, btn] of modelBtns) btn.classList.toggle("active", k === "all");
         }
@@ -447,12 +465,12 @@ export function profilePanel(controls, applyModel, estimate) {
     const words = query.split(/\s+/).filter(Boolean);
     matches = entries.filter(p => {
       if (onlyStarred && !p.starred) return false;
-      if (modelFilter === "5" && !p.model.startsWith("nai-diffusion-5")) return false;
-      if (modelFilter === "4.5" && !p.model.startsWith("nai-diffusion-4-5")) return false;
+      if (modelFilter === "5" && !p.dual_model && !p.model.startsWith("nai-diffusion-5")) return false;
+      if (modelFilter === "4.5" && !p.dual_model && !p.model.startsWith("nai-diffusion-4-5")) return false;
       const text = normalize(p.name + " " + p.positive);
       return words.every(word => {
-        if (word === "4.5") return p.model.startsWith("nai-diffusion-4-5");
-        if (word === "5") return p.model.startsWith("nai-diffusion-5");
+        if (word === "4.5") return p.dual_model || p.model.startsWith("nai-diffusion-4-5");
+        if (word === "5") return p.dual_model || p.model.startsWith("nai-diffusion-5");
         return text.includes(word);
       });
     });
@@ -480,14 +498,37 @@ export function profilePanel(controls, applyModel, estimate) {
     name.value = p?.name ?? "";
     positive.value = p?.positive ?? "";
     negative.value = p?.negative ?? "";
+    dualCb.checked = !!p?.dual_model;
     renderTrigger();
     renderProfileExtras();
     if (!p) return;
     try {
-      controls.model.set(p.model);
-      await applyModel();
-      for (const [k, field] of Object.entries(fields)) controls[field].set(p[k]);
-      estimate();
+      if (p.dual_model) {
+        // 两版通用画风: 优先跟随当前筛选标签 (NAI 5 / NAI 4.5); 若在「全部」下则沿用顶部已选模型
+        const curModel = String(controls.model.get() || "");
+        const useV5 = modelFilter === "5"
+          ? true
+          : modelFilter === "4.5"
+            ? false
+            : curModel.startsWith("nai-diffusion-5");
+        const targetModel = useV5 ? "nai-diffusion-5-full" : "nai-diffusion-4-5-full";
+        const presetParams = useV5
+          ? { sampler: "k_dpmpp_2m_sde", steps: 23, guidance: 7.5, rescale: 0.0 }
+          : { sampler: "k_euler_ancestral", steps: 28, guidance: 6.5, rescale: 0.0 };
+        controls.model.set(targetModel);
+        await applyModel();
+        controls.sampler.set(presetParams.sampler);
+        controls.steps.set(presetParams.steps);
+        controls.scale.set(presetParams.guidance);
+        controls.cfgRescale.set(presetParams.rescale);
+        estimate();
+        toast(`已按 ${useV5 ? "NAI 5 (23步)" : "NAI 4.5 (28步)"} 最佳参数加载「${cleanDisplayName(p.name)}」`, "info", 2600);
+      } else {
+        controls.model.set(p.model);
+        await applyModel();
+        for (const [k, field] of Object.entries(fields)) controls[field].set(p[k]);
+        estimate();
+      }
     } catch (e) {
       toast(e.message, "error");
     }
@@ -513,6 +554,27 @@ export function profilePanel(controls, applyModel, estimate) {
     similarOpen = !similarOpen;
     similarBtn.classList.toggle("active", similarOpen);
     renderSimilar();
+  });
+
+  deleteProfileBtn.addEventListener("click", async () => {
+    const p = currentProfile();
+    if (!p) return;
+    const label = cleanDisplayName(p.name);
+    if (!window.confirm(`确定要永久删除画风预设「${label}」吗？\n（同时会删除它的封面图，操作不可撤销）`)) return;
+    try {
+      await post("/api/studio-profiles/delete", {name: p.name});
+      activeName = "";
+      name.value = "";
+      positive.value = "";
+      negative.value = "";
+      dualCb.checked = false;
+      entries = entries.filter(item => item.name !== p.name);
+      setEntries(entries);
+      fill();
+      toast(`🗑️ 已删除画风预设「${label}」`, "success", 2800);
+    } catch (e) {
+      toast("删除预设失败: " + e.message, "error", 3500);
+    }
   });
 
   clearCoverBtn.addEventListener("click", async () => {
@@ -574,6 +636,7 @@ export function profilePanel(controls, applyModel, estimate) {
         positive: positive.value,
         negative: negative.value,
         starred: !!existing?.starred,
+        dual_model: !!dualCb.checked,
       };
       for (const [k, field] of Object.entries(fields)) p[k] = controls[field].get();
       await post("/api/studio-profiles", p);
@@ -595,9 +658,130 @@ export function profilePanel(controls, applyModel, estimate) {
     el("label", {style: "display:grid;gap:.25rem"}, ["预设名称", name]),
     el("label", {style: "display:grid;gap:.25rem"}, ["固定正面提示词", positive]),
     el("label", {style: "display:grid;gap:.25rem"}, ["固定负面提示词", negative]),
-    save,
+    saveRow,
   );
   panel.append(body);
+  bus.on("studio-profiles:updated", () => {
+    refreshList().catch(() => {});
+  });
+  bus.on("studio-profiles:apply-draft", (ev) => {
+    if (!ev) return;
+    activeName = "";
+    name.value = "";
+    positive.value = ev.positive || "";
+    if (ev.negative !== undefined) negative.value = ev.negative || "";
+    dualCb.checked = false;
+    fill();
+  });
   refreshList().catch(e => toast(e.message, "error"));
-  return {panel, positive, negative, name, setCoverFromPath, refresh: refreshList};
+
+  function stripPresetPrefix(fullText, presetText) {
+    const cleanPreset = String(presetText || "").replace(/\/\*[\s\S]*?\*\//g, "");
+    const pToks = cleanPreset
+      .split(/[,，\n]+/)
+      .map(t => t.trim().replace(/\s+/g, " ").toLowerCase())
+      .filter(Boolean);
+    if (!pToks.length) return {matched: false, remainder: String(fullText || ""), matchedChars: 0, tokenCount: 0};
+    const raw = String(fullText || "");
+    const re = /[^,，\n]+/g;
+    let idx = 0;
+    let lastEnd = 0;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      const tok = m[0].trim().replace(/\s+/g, " ").toLowerCase();
+      if (!tok) continue;
+      if (tok !== pToks[idx]) return {matched: false, remainder: raw, matchedChars: 0, tokenCount: 0};
+      lastEnd = m.index + m[0].length;
+      idx++;
+      if (idx === pToks.length) {
+        const remainder = raw.slice(lastEnd).replace(/^[\s,，\n]+/, "");
+        return {matched: true, remainder, matchedChars: pToks.join(", ").length, tokenCount: pToks.length};
+      }
+    }
+    return {matched: false, remainder: raw, matchedChars: 0, tokenCount: 0};
+  }
+
+  function matchAndApplyFromMetadata(posText, negText, modelName = "") {
+    const rawPos = String(posText || "");
+    const rawNeg = String(negText || "");
+    let best = null;
+    for (const p of entries) {
+      const hasPos = !!(p.positive && p.positive.trim());
+      const hasNeg = !!(p.negative && p.negative.trim());
+      if (!hasPos && !hasNeg) continue;
+      const posHit = hasPos ? stripPresetPrefix(rawPos, p.positive) : {matched: true, remainder: rawPos, matchedChars: 0, tokenCount: 0};
+      if (hasPos && !posHit.matched) continue;
+      const negHit = hasNeg ? stripPresetPrefix(rawNeg, p.negative) : {matched: true, remainder: rawNeg, matchedChars: 0, tokenCount: 0};
+      if (!hasPos && !negHit.matched) continue;
+      let score = posHit.matchedChars * 10 + posHit.tokenCount * 20;
+      if (hasNeg) {
+        score += negHit.matched ? (500 + negHit.matchedChars * 2) : -80;
+      }
+      if (modelName) {
+        if (p.model === modelName) score += 200;
+        else if (p.dual_model) score += 120;
+      }
+      if (p.starred) score += 10;
+      if (!best || score > best.score) {
+        best = {
+          score,
+          profile: p,
+          positive: posHit.remainder,
+          negative: (hasNeg && negHit.matched) ? negHit.remainder : rawNeg,
+        };
+      }
+    }
+
+    if (best) {
+      const p = best.profile;
+      // 确保匹配的预设在当前筛选视图可见
+      if (onlyStarred && !p.starred) {
+        onlyStarred = false;
+        starFilterBtn.classList.remove("active");
+      }
+      if (modelFilter !== "all" && !p.dual_model) {
+        const code = modelTagInfo(p).code;
+        if (code !== modelFilter) {
+          modelFilter = "all";
+          for (const [k, btn] of modelBtns) btn.classList.toggle("active", k === "all");
+        }
+      }
+      search.value = "";
+      activeName = p.name;
+      name.value = p.name;
+      positive.value = p.positive || "";
+      negative.value = p.negative || "";
+      dualCb.checked = !!p.dual_model;
+      fill();
+      return {
+        matched: true,
+        profileName: p.name,
+        displayName: cleanDisplayName(p.name),
+        positive: best.positive,
+        negative: best.negative,
+      };
+    }
+
+    const hadActive = !!(activeName || name.value.trim() || positive.value.trim() || negative.value.trim());
+    if (hadActive) {
+      activeName = "";
+      name.value = "";
+      positive.value = "";
+      negative.value = "";
+      dualCb.checked = false;
+      fill();
+    }
+    return {matched: false, cleared: hadActive, positive: rawPos, negative: rawNeg};
+  }
+
+  function setDraftStyle(posStr, negStr) {
+    activeName = "";
+    name.value = "";
+    positive.value = posStr || "";
+    if (negStr !== undefined) negative.value = negStr || "";
+    dualCb.checked = false;
+    fill();
+  }
+
+  return {panel, positive, negative, name, setCoverFromPath, matchAndApplyFromMetadata, setDraftStyle, refresh: refreshList};
 }

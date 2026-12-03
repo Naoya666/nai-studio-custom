@@ -13,10 +13,11 @@
 // ============================================================
 import { $, el, elSvg, clear, toast, confirmDialog, bus } from "../ui.js";
 import { get, post, imageUrl } from "../api.js";
-import { showView } from "../app.js?v=20261203f";
+import { showView } from "../app.js?v=20261203y";
 import { onViewLeave } from "../viewLifecycle.js";
-import { setGenerateState, sendToImg2img } from "./generate.js?v=20261203f";
-import { openWithImage as pnginfoOpenWithImage } from "./pnginfo.js?v=20261203f";
+import { setGenerateState, sendToImg2img } from "./generate.js?v=20261203y";
+import { openWithImage as pnginfoOpenWithImage } from "./pnginfo.js?v=20261203y";
+import { openSaveStyleFromImageDialog } from "../components/randomArtistsEnhance.js?v=20261203y";
 
 let S = null;
 const state = {
@@ -179,6 +180,8 @@ async function handleViewerAction(action, path) {
     } catch (e) {
       toast("导入参数失败: " + e.message, "error");
     }
+  } else if (action === "save-style") {
+    await openSaveStyleFromImageDialog(path);
   } else if (action === "to-img2img") {
     const ok = await sendToImg2img(path);
     if (ok) toast("已发送到图片生成 (图生图基础图片) 🌸", "success");
@@ -281,6 +284,7 @@ function openViewer(path, name) {
       el("div", { class: "img-viewer-side" }, [
         el("div", { class: "img-viewer-tip", text: "操作在主界面完成: 导入生成参数 / 载入图生图基础图片 / 打开法术解析 / 在文件夹中显示 / 删除 (移到回收站)。点击图片可切换原始大小。" }),
         mkBtn("🎯 使用该图片参数", "use-params"),
+        mkBtn("🎨 存此图画风为预设", "save-style"),
         mkBtn("🖼️ 发送到图片生成", "to-img2img"),
         mkBtn("🔮 发送到法术解析", "to-pnginfo"),
         revealBtn,

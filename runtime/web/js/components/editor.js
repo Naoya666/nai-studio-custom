@@ -46,7 +46,7 @@ import {
 
 // ---------------- 图片编辑器 (图生图/重绘) ----------------
 
-export function imageEditor(container, { onChange, onImageLoad } = {}) {
+export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeChange, onImportSourcePrompt } = {}) {
   clear(container);
   const state = {
     mode: "图生图",
@@ -56,9 +56,12 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
     squareBrush: false,   // Square Brush: 勾选 = 方形笔刷, 取消 = 圆形笔刷 (对齐官网的 Square Brush)
     drawing: false,
     image: null,
+    sourceFile: null,
+    sourcePath: null,
     cropMode: false,      // 裁剪重绘是否启用 (选中「▣ 裁剪」置位, 仅局部重绘模式生效)
     cropInset: CROP_MIN_INSET,   // 内侧框相对外侧框的内缩像素 a
     cropRect: null,       // 外侧选框 {x, y, w, h} (图像像素, 64 的倍数); 只能存在一个
+    outpaint: { top: 0, bottom: 0, left: 0, right: 0, seam: 32 }, // 四向扩图扩展像素 (64 倍数) 与接缝融合宽度
   };
 
   const wrap = el("div", { class: "img-editor-wrap" });
@@ -105,6 +108,8 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
     resetHistory();   // 换图后历史失效
     cropDrag = null;
     state.cropRect = null;   // 换图后旧选框的坐标不再成立
+    state.outpaint = { top: 0, bottom: 0, left: 0, right: 0, seam: state.outpaint?.seam || 16 };
+    if (typeof syncOutpaintUI === "function") syncOutpaintUI();
     clear(canvasWrap);
     canvasWrap.append(compositeCanvas, restoreBtn, removeOverlayBtn);
     renderComposite();
@@ -176,8 +181,92 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
     return true;
   }
 
+  function getOutpaintSize() {
+    const bw = bgCanvas.width || 0;
+    const bh = bgCanvas.height || 0;
+    if (!bw || !bh) return { w: 0, h: 0 };
+    const op = state.outpaint;
+    return { w: bw + op.left + op.right, h: bh + op.top + op.bottom };
+  }
+
   function renderComposite() {
     const w = bgCanvas.width, h = bgCanvas.height;
+    if (!w || !h) return;
+
+    if (state.mode === "四向扩图") {
+      const { top, bottom, left, right, seam } = state.outpaint;
+      const fw = w + left + right;
+      const fh = h + top + bottom;
+      if (compositeCanvas.width !== fw || compositeCanvas.height !== fh) {
+        compositeCanvas.width = fw;
+        compositeCanvas.height = fh;
+      }
+      const c = ctx(compositeCanvas);
+      c.clearRect(0, 0, fw, fh);
+
+      // 棋盘格表示待 AI 补画的扩图区域
+      const tile = Math.max(16, Math.round(Math.max(fw, fh) / 48));
+      c.fillStyle = "#e5e7eb";
+      c.fillRect(0, 0, fw, fh);
+      c.fillStyle = "#d1d5db";
+      for (let y = 0; y < fh; y += tile) {
+        for (let x = ((Math.floor(y / tile) % 2) * tile); x < fw; x += tile * 2) {
+          c.fillRect(x, y, tile, tile);
+        }
+      }
+      // 淡粉半透明层突出显示待重绘外扩区
+      c.fillStyle = "rgba(236, 72, 153, 0.14)";
+      c.fillRect(0, 0, fw, fh);
+
+      // 原图居中/按偏置贴在内部 (原图像素 100% 无损保留)
+      c.drawImage(bgCanvas, left, top);
+
+      // 原图边界虚线框
+      const lw = Math.max(2, Math.round(Math.max(fw, fh) / 360));
+      c.save();
+      c.strokeStyle = "#ec4899";
+      c.lineWidth = lw;
+      c.setLineDash([lw * 4, lw * 3]);
+      c.strokeRect(left + lw / 2, top + lw / 2, w - lw, h - lw);
+
+      // 内侧接缝融合过渡带示意 (仅在有扩边的方向显示)
+      if (seam > 0 && (top || bottom || left || right)) {
+        c.fillStyle = "rgba(236, 72, 153, 0.18)";
+        if (top > 0) c.fillRect(left, top, w, Math.min(seam, h));
+        if (bottom > 0) c.fillRect(left, top + h - Math.min(seam, h), w, Math.min(seam, h));
+        if (left > 0) c.fillRect(left, top, Math.min(seam, w), h);
+        if (right > 0) c.fillRect(left + w - Math.min(seam, w), top, Math.min(seam, w), h);
+      }
+
+      // 在各扩边区域中央标出扩展像素数
+      const fontSize = Math.max(16, Math.round(Math.max(fw, fh) / 34));
+      c.font = `700 ${fontSize}px system-ui, sans-serif`;
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      const drawTag = (txt, cx, cy) => {
+        const padX = Math.round(fontSize * 0.55);
+        const bw2 = c.measureText(txt).width + padX * 2;
+        const bh2 = Math.round(fontSize * 1.5);
+        c.fillStyle = "rgba(236, 72, 153, 0.88)";
+        c.beginPath();
+        c.roundRect(cx - bw2 / 2, cy - bh2 / 2, bw2, bh2, bh2 / 2);
+        c.fill();
+        c.fillStyle = "#ffffff";
+        c.fillText(txt, cx, cy);
+      };
+      if (top >= 48) drawTag(`⬆️ +${top}`, left + w / 2, top / 2);
+      if (bottom >= 48) drawTag(`⬇️ +${bottom}`, left + w / 2, top + h + bottom / 2);
+      if (left >= 48) drawTag(`⬅️ +${left}`, left / 2, top + h / 2);
+      if (right >= 48) drawTag(`➡️ +${right}`, left + w + right / 2, top + h / 2);
+      c.restore();
+      return;
+    }
+
+    // 非扩图模式确保合成画布恢复原图尺寸
+    if (compositeCanvas.width !== w || compositeCanvas.height !== h) {
+      compositeCanvas.width = w;
+      compositeCanvas.height = h;
+    }
     ctx(compositeCanvas).clearRect(0, 0, w, h);
     ctx(compositeCanvas).drawImage(bgCanvas, 0, 0);
     if (state.mode === "涂鸦重绘") {
@@ -1208,6 +1297,8 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
   function loadFiles(fileList) {
     if (!fileList || !fileList.length) return;
     const file = fileList[0];
+    state.sourceFile = file;
+    state.sourcePath = null;
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -1282,6 +1373,8 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
 
   function clearImage() {
     state.image = null;
+    state.sourceFile = null;
+    state.sourcePath = null;
     hideBrushCursor();
     hideShapeSizeLabel();
     resetHistory();
@@ -1307,18 +1400,33 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
     return group;
   }
 
-  // 模式分段
+  // 模式分段 (新增「四向扩图」)
   let brushSec = null;
-  const modeGroup = segGroup(["图生图", "局部重绘", "涂鸦重绘"], state.mode, (m) => {
+  let outpaintSec = null;
+  let syncOutpaintUI = null;
+
+  function notifyOutpaintSize() {
+    if (!state.image || !onOutpaintSizeChange) return;
+    if (state.mode === "四向扩图") {
+      const sz = getOutpaintSize();
+      onOutpaintSizeChange(sz.w, sz.h);
+    } else {
+      onOutpaintSizeChange(bgCanvas.width, bgCanvas.height);
+    }
+  }
+
+  const modeGroup = segGroup(["图生图", "局部重绘", "涂鸦重绘", "四向扩图"], state.mode, (m) => {
+    const prev = state.mode;
     state.mode = m;
-    // 裁剪工具在两种重绘模式下都成立; 切走时交还给画笔 (回来时若还开着裁剪重绘则自动选回「裁剪」)
     if (state.cropMode && isPaintMode(m)) setTool("crop");
     else if (state.tool === "crop") setTool("brush");
     renderComposite();
     updateBrushSection();
-    if (m === "图生图") hideBrushCursor();   // 图生图不需要绘制, 隐藏画笔提示圈
+    if (m === "图生图" || m === "四向扩图") hideBrushCursor();
+    if ((m === "四向扩图") !== (prev === "四向扩图")) notifyOutpaintSize();
     if (onChange) onChange();
   });
+  modeGroup.classList.add("ed-seg-2x2");
 
   // 画笔/橡皮/选区分段 + 大小滑条 + 颜色 (与 ANR 一致: 局部重绘只画遮罩不需要颜色, 涂鸦重绘需要)
   const toolGroup = el("div", { class: "opt-group ed-seg" });
@@ -1451,15 +1559,16 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
   // 标签一律画在框外, 内框边线以内只留给画笔, 三枚标签也不会互相压住。
 
   function updateBrushSection() {
-    const isI2I = state.mode === "图生图";
+    const isPaint = isPaintMode();
+    const isOut = state.mode === "四向扩图";
     const cropOn = isCropActive();
-    // 图生图不需要绘制: 画笔区与操作按钮行全部隐藏
-    brushSec.classList.toggle("hidden", isI2I);
-    historyRow.classList.toggle("hidden", isI2I);
-    actionsRow.classList.toggle("hidden", isI2I);
-    // 颜色只对涂鸦重绘有意义 (遮罩层固定灰色); 隐藏的是颜色那一小块, Square Brush 仍在同一行里
+    // 只有局部重绘/涂鸦重绘显示画笔区与撤销/清空行; 四向扩图显示专属扩边面板
+    brushSec.classList.toggle("hidden", !isPaint);
+    historyRow.classList.toggle("hidden", !isPaint);
+    actionsRow.classList.toggle("hidden", !isPaint);
+    if (outpaintSec) outpaintSec.classList.toggle("hidden", !isOut);
+    if (isOut && syncOutpaintUI) syncOutpaintUI();
     colorWrap.classList.toggle("hidden", state.mode !== "涂鸦重绘");
-    // 内缩 a 滑条挪到了选区工具下面 (挂在 brushSec 里), 得单独按裁剪开关显隐, 否则切走以后它还留在那儿
     cropInsetRow.classList.toggle("hidden", !cropOn);
     if (cropOn && state.cropRect) state.cropRect = normalizeCropRect(state.cropRect.x, state.cropRect.y, state.cropRect.w, state.cropRect.h);
     if (!cropOn && state.tool === "crop") setTool("brush");
@@ -1599,11 +1708,120 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
   // 操作按钮两行 (撤销/恢复 + 清空/全屏): 图生图模式下与画笔区一并隐藏
   const historyRow = el("div", { class: "ed-actions" }, [undoBtn, redoBtn]);
   const actionsRow = el("div", { class: "ed-actions" }, [clearBtn, fullscreenBtn]);
+  // ---- 四向扩图专属面板 (仅「四向扩图」模式可见) ----
+  const opSliders = {};
+  const opVals = {};
+  const opMetaEl = el("div", { class: "ed-op-meta", text: "请先上传底图" });
+  const opGrid = el("div", { class: "ed-op-grid" });
+
+  function setOutpaintValues(patch) {
+    Object.assign(state.outpaint, patch);
+    syncOutpaintUI();
+    renderComposite();
+    notifyOutpaintSize();
+    if (onChange) onChange();
+  }
+
+  for (const [key, label] of [["top", "⬆️ 上扩"], ["bottom", "⬇️ 下扩"], ["left", "⬅️ 左扩"], ["right", "➡️ 右扩"]]) {
+    const valSpan = el("span", { class: "ed-op-val", text: "0 px" });
+    const range = el("input", { type: "range", min: "0", max: "512", step: "64", value: "0" });
+    range.addEventListener("input", () => {
+      setOutpaintValues({ [key]: Number(range.value) || 0 });
+    });
+    opSliders[key] = range;
+    opVals[key] = valSpan;
+    opGrid.append(
+      el("div", { class: "ed-op-row" }, [
+        el("div", { class: "ed-op-head" }, [el("span", { text: label }), valSpan]),
+        range,
+      ])
+    );
+  }
+
+  // 快捷扩边预设
+  const opPresets = el("div", { class: "ed-op-presets" }, [
+    el("button", { type: "button", class: "ed-op-preset", text: "⬇️ 下扩 +256", title: "下扩补腿 (+256px)", onclick: () => setOutpaintValues({ top: 0, bottom: 256, left: 0, right: 0 }) }),
+    el("button", { type: "button", class: "ed-op-preset", text: "↔️ 宽屏 +192", title: "左右宽屏 (各 +192px)", onclick: () => setOutpaintValues({ top: 0, bottom: 0, left: 192, right: 192 }) }),
+    el("button", { type: "button", class: "ed-op-preset", text: "⬜ 四周 +64", title: "四周留白 (各 +64px)", onclick: () => setOutpaintValues({ top: 64, bottom: 64, left: 64, right: 64 }) }),
+    el("button", { type: "button", class: "ed-op-preset", text: "♻️ 归零重置", title: "将四向扩边全部归零", onclick: () => setOutpaintValues({ top: 0, bottom: 0, left: 0, right: 0 }) }),
+  ]);
+
+  // 接缝融合像素选择 (8 的倍数，精准贴合 NovelAI 8x8 潜空间网格)
+  const seamBtns = new Map();
+  const seamRow = el("div", { class: "ed-op-seam" }, [
+    el("span", { class: "ed-op-seam-lbl", text: "🔗 接缝融合" }),
+  ]);
+  const seamGroup = el("div", { class: "ed-op-seam-btns" });
+  for (const px of [16, 24, 32, 48]) {
+    const b = el("button", {
+      type: "button",
+      class: "ed-op-seam-btn" + (px === state.outpaint.seam ? " active" : ""),
+      text: `${px}px`,
+      title: `向原图边缘内侧多融合 ${px} 像素消除拼接线（推荐 32px）`,
+      onclick: () => setOutpaintValues({ seam: px }),
+    });
+    seamBtns.set(px, b);
+    seamGroup.append(b);
+  }
+  seamRow.append(seamGroup);
+
+  const importPromptBtn = el("button", {
+    type: "button",
+    class: "ed-op-preset",
+    style: "width:100%;margin-top:6px;",
+    text: "🧬 带入原图提示词（元数据 / 反推）",
+    title: "像 nai-atelier 一样自动读取原图 PNG 提示词（非 NAI 图则自动走反推），并保留你已写的补充标签，避免 AI 因缺少原图场景描述乱补背景",
+    onclick: async () => {
+      if (!state.image) { toast("请先上传底图", "warning"); return; }
+      if (typeof onImportSourcePrompt !== "function") return;
+      importPromptBtn.disabled = true;
+      const oldTxt = importPromptBtn.textContent;
+      importPromptBtn.textContent = "⏳ 正在读取原图提示词...";
+      try {
+        await onImportSourcePrompt({
+          sourcePath: state.sourcePath,
+          sourceFile: state.sourceFile,
+          getBlob: () => new Promise((resolve) => bgCanvas.toBlob(resolve, "image/png")),
+        });
+      } finally {
+        importPromptBtn.disabled = false;
+        importPromptBtn.textContent = oldTxt;
+      }
+    },
+  });
+
+  syncOutpaintUI = () => {
+    for (const key of ["top", "bottom", "left", "right"]) {
+      const v = state.outpaint[key] || 0;
+      if (opSliders[key]) opSliders[key].value = String(v);
+      if (opVals[key]) opVals[key].textContent = v > 0 ? `+${v} px` : "0 px";
+    }
+    for (const [px, b] of seamBtns) b.classList.toggle("active", px === state.outpaint.seam);
+    if (!state.image) {
+      opMetaEl.textContent = "请先上传底图，再拖动上方滑块设置扩图方向";
+      return;
+    }
+    const sz = getOutpaintSize();
+    const free = sz.w * sz.h <= 1024 * 1024;
+    opMetaEl.textContent = `原图 ${bgCanvas.width}×${bgCanvas.height} → 扩图 ${sz.w}×${sz.h}` + (free ? "（✅ 免费尺寸）" : "（⚠️ 超免费上限，可点上方「📐 缩至免费尺寸」）");
+  };
+
+  outpaintSec = el("div", { class: "ed-sec ed-op-sec hidden" }, [
+    el("div", { class: "ed-sec-title", text: "🖼️ 四向扩图设置（每格 64px）" }),
+    opGrid,
+    opPresets,
+    seamRow,
+    importPromptBtn,
+    opMetaEl,
+    el("div", { class: "ed-op-tip", text: "💡 已对齐官网 / nai-atelier 扩图协议（纯白扩底 + 32px 羽化无缝回贴）；若正面框只有零散几个词，建议先点上方「带入原图提示词」让 AI 知道整张图的背景与画风" }),
+  ]);
+
   updateBrushSection();
   updateRemoveBtn();
   tools.append(
     el("div", { class: "ed-sec" }, [el("div", { class: "ed-sec-title", text: "🎨 重绘模式" }), modeGroup]),
     brushSec,     // 画笔 / 橡皮 / 选区 + 内缩 a + ✂️ 裁剪重绘 (后两者仅局部重绘模式下、选中「▣ 裁剪」时可见)
+    outpaintSec,  // 四向扩图专属参数区
     historyRow,
     actionsRow,
   );
@@ -1670,12 +1888,81 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
   /** 提交前校验: 返回错误文案, 通过则返回 null */
   function validate() {
     if (isCropActive() && !state.cropRect) return "裁剪重绘需要先在图片上框选裁剪区域";
+    if (state.mode === "四向扩图") {
+      const { top, bottom, left, right } = state.outpaint;
+      if (top + bottom + left + right <= 0) return "四向扩图请至少在一个方向（上/下/左/右）设置大于 0 的扩展像素";
+    }
     return null;
   }
 
+  /** 构建四向扩图导出图: 对齐官网与 nai-atelier (纯白 #ffffff 扩底 + 严格 8x8 网格对齐 32px 接缝蒙版) */
+  async function buildOutpaintBlobs(targetW, targetH) {
+    const bw = bgCanvas.width, bh = bgCanvas.height;
+    const { top, bottom, left, right, seam } = state.outpaint;
+    const fw = bw + left + right;
+    const fh = bh + top + bottom;
+    const outW = (Number.isFinite(targetW) && targetW >= 64) ? Math.round(targetW) : fw;
+    const outH = (Number.isFinite(targetH) && targetH >= 64) ? Math.round(targetH) : fh;
+    const sx = outW / fw;
+    const sy = outH / fh;
+
+    // 1) 官方 Web 与 nai-atelier 统一用纯白 #ffffff 补齐扩图空白区, 中心贴入原图
+    const finalBg = document.createElement("canvas");
+    finalBg.width = outW;
+    finalBg.height = outH;
+    const fbc = finalBg.getContext("2d");
+    fbc.fillStyle = "#ffffff";
+    fbc.fillRect(0, 0, outW, outH);
+    fbc.imageSmoothingEnabled = true;
+    fbc.imageSmoothingQuality = "high";
+    fbc.drawImage(bgCanvas, 0, 0, bw, bh, left * sx, top * sy, bw * sx, bh * sy);
+
+    // 2) 直接在最终分辨率 outW×outH 上构造严格 8x8 网格对齐的蒙版 (白色=AI 补画, 透明=原图锁定)
+    const finalMask = document.createElement("canvas");
+    finalMask.width = outW;
+    finalMask.height = outH;
+    const fmc = finalMask.getContext("2d");
+    fmc.fillStyle = "#ffffff";
+    fmc.fillRect(0, 0, outW, outH);
+
+    const s = Math.max(0, Math.min(seam, Math.floor(Math.min(bw, bh) / 4)));
+    const keepLeft = left > 0 ? Math.min(outW, Math.ceil(((left + s) * sx) / 8) * 8) : 0;
+    const keepTop = top > 0 ? Math.min(outH, Math.ceil(((top + s) * sy) / 8) * 8) : 0;
+    const keepRight = right > 0 ? Math.max(keepLeft, Math.floor(((left + bw - s) * sx) / 8) * 8) : outW;
+    const keepBottom = bottom > 0 ? Math.max(keepTop, Math.floor(((top + bh - s) * sy) / 8) * 8) : outH;
+    if (keepRight > keepLeft && keepBottom > keepTop) {
+      fmc.clearRect(keepLeft, keepTop, keepRight - keepLeft, keepBottom - keepTop);
+    }
+
+    const toBlob = (c) => new Promise((resolve) => c.toBlob(resolve, "image/png"));
+    const bgBlob = await toBlob(finalBg);
+    const maskBlob = await toBlob(finalMask);
+    return { bgBlob, maskBlob, compBlob: bgBlob };
+  }
+
   // 导出: 上传三张图, 返回路径 (蒙版始终是整图尺寸, 裁剪重绘由后端按外框裁切)
-  async function exportImages() {
+  async function exportImages(opts = {}) {
     if (!state.image) return null;
+    if (state.mode === "四向扩图") {
+      const err = validate();
+      if (err) throw new Error(err);
+      const { bgBlob, maskBlob, compBlob } = await buildOutpaintBlobs(opts.targetW, opts.targetH);
+      const files = await uploadFiles([
+        new File([bgBlob], "background.png"),
+        new File([maskBlob], "mask.png"),
+        new File([compBlob], "composite.png"),
+      ]);
+      const get = (name) => (files.find((f) => f.name === name) || {}).path;
+      return {
+        enabled: true,
+        mode: "局部重绘",
+        doodle: false,
+        outpaint: true,
+        background_path: get("background.png"),
+        mask_path: get("mask.png"),
+        composite_path: get("composite.png"),
+      };
+    }
     const cropOn = isCropActive();
     if (cropOn && !state.cropRect) throw new Error("裁剪重绘需要先在图片上框选裁剪区域");
     if (cropOn && !hasMaskContent()) {
@@ -1713,6 +2000,8 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
 
   // 从路径加载图片 (用于"发送到图生图")
   async function loadImage(path) {
+    state.sourcePath = path;
+    state.sourceFile = null;
     const img = new Image();
     img.onload = () => {
       state.image = img;
@@ -1746,5 +2035,6 @@ export function imageEditor(container, { onChange, onImageLoad } = {}) {
      * 底图 / 蒙版 / 涂鸦 / 裁剪选框全部同步缩放; 尺寸需已按 64 对齐; 返回是否真的调整了。
      */
     resizeTo,
+    getOutpaintSize,
   };
 }

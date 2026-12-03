@@ -10,13 +10,14 @@
 // 两种界面共用同一批控件与事件绑定, 只是摆放顺序不同 (buildClassicLayout / buildWideLayout)。
 // ============================================================
 import { $, $$, el, clear, toast, bus, sliderRow, edgeScroll, imageDropZone, fileDropZone, wireAutocomplete, wildcardsButton, confirmDialog } from "../ui.js";
-import { get, post, imageUrl, fetchLast, openDir } from "../api.js";
+import { get, post, imageUrl, fetchLast, openDir, uploadFiles } from "../api.js";
 import { gallery, imageEditor, roleList, characterRegionPicker } from "../components.js";
 import { openWildcardsModal } from "../wildcardsModal.js";
 
-import {profilePanel} from "../styleProfiles.js?v=20261203f";
-import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261203f";
-import { wireAtWildcards } from "../components/atWildcards.js?v=20261203f";
+import {profilePanel} from "../styleProfiles.js?v=20261203y";
+import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261203y";
+import { wireAtWildcards } from "../components/atWildcards.js?v=20261203y";
+import { openDanbooruModal } from "../components/danbooruModal.js?v=20261203y";
 let style;
 function attachProfiles(card) {
   style = profilePanel(C, applyModelChange, scheduleEstimate);
@@ -48,6 +49,12 @@ let downloadBtn = null;
 let setCoverBtn = null;
 let aiChoiceRow = null;
 let inpaintCtlRow = null;
+let opusFitBar = null;
+let opusFitPill = null;
+let opusFitBtn = null;
+let lastInpaintOrigSize = null;
+let savedStrengthBeforeOutpaint = null;
+let lastEditorMode = "图生图";
 let vibeBundleRow = null;
 // Vibe 库选择状态: 已选中的库条目 id -> 强度 (前端只传 id + 强度, 编码解析在后端)
 let vibeLibSelected = new Map();   // 已启用: id -> 参考强度 (strength)
@@ -526,6 +533,7 @@ function promptField(title, presetCtl, opts) {
     title ? el("span", { class: "prompt-title", text: title }) : null,
     el("div", { class: "prompt-head-right" }, [
       opts.loadBtn || null,
+      opts.danbooruBtn || null,
       wildcardsButton(ta, { title: title || "提示词", text: "Wildcards" }),
       opts.tbBtn || null,
       presetCtl.node,
@@ -587,10 +595,45 @@ function buildPositiveField(saved, opts = {}) {
   tbBtn = headActionBtn({ icon: "🪟", label: "Transparent BG", cls: "tb-btn", title: "仅 v5 模型可用: 开启后生成时在提示词末尾追加 transparent background (质量预设与 teXt 段之前)" });
   tbBtn.addEventListener("click", () => { transparentBg = !transparentBg; updateTbBtn(); });
   updateTbBtn();
+  const danbooruBtn = headActionBtn({
+    icon: "📋",
+    label: "Danbooru",
+    title: "Danbooru 站内搜图 & 贴链接抄作业（自动分类、去废词并附带中文翻译）",
+  });
+  danbooruBtn.addEventListener("click", () => {
+    openDanbooruModal({
+      hasActiveStyle: () => !!(style?.positive?.value && style.positive.value.trim()),
+      onAppend: (tags) => {
+        const cur = (C.positive.get() || "").trim();
+        const norm = (s) => s.trim().toLowerCase().replace(/[_\s]+/g, " ");
+        const existing = cur ? cur.split(/[,，]/).map((s) => s.trim()).filter(Boolean) : [];
+        const seen = new Set(existing.map(norm));
+        const added = tags.filter((t) => t && !seen.has(norm(t)));
+        if (!added.length) { toast("选中的标签已经在正面框里了", "info"); return; }
+        const merged = [...existing, ...added].join(", ");
+        C.positive.set(merged);
+        C.positive.input.dispatchEvent(new Event("input", { bubbles: true }));
+        toast(`📋 已追加 ${added.length} 条 Danbooru 标签到正面框 ✅`, "success");
+      },
+      onReplace: (tags) => {
+        C.positive.set(tags.join(", "));
+        C.positive.input.dispatchEvent(new Event("input", { bubbles: true }));
+        toast(`📋 已写入 ${tags.length} 条 Danbooru 标签到正面框 ✅`, "success");
+      },
+      onSetStyleArtist: (artistTags) => {
+        if (!style?.positive) { toast("画风预设面板未就绪", "warning"); return; }
+        const cur = (style.positive.value || "").trim();
+        const next = cur ? `${cur.replace(/[,，\s]+$/, "")}, ${artistTags.join(", ")}` : artistTags.join(", ");
+        style.positive.value = next;
+        toast(`🎨 已将画师标签填入画风固定正面：${artistTags.join(", ")}`, "success", 3500);
+      },
+    });
+  });
   C.positive = promptField(opts.title ?? "✨ 正面提示词", C.quality, {
     value: saved.positive_prompt ?? "",
     placeholder: "在此输入正面提示词...（输入 @ 可快捷插入 Wildcards 卡片/收藏）",
     loadBtn: loadPosBtn,
+    danbooruBtn,
     tbBtn,
     headExtra: opts.headExtra,
     minRows: opts.minRows,
@@ -1911,16 +1954,98 @@ function buildParamsTab(body, saved) {
   toggleEnhance();
 
   // 图生图 / 重绘
-  const inpaintTitle = el("div", { class: "card-title", style: "margin-top:14px;", text: "🎨 图生图 / 局部重绘 / 涂鸦重绘" });
+  opusFitPill = el("span", { class: "opus-fit-pill" });
+  opusFitBtn = el("button", {
+    type: "button",
+    class: "btn btn-sm btn-primary opus-fit-btn",
+    text: "📐 缩至 Opus 免费尺寸",
+    title: "按原图宽高比等比缩放至 ≤ 1024×1024（64 像素对齐），步数 ≤ 28 时 0 点数生成",
+  });
+  opusFitBtn.addEventListener("click", () => {
+    const tw = Number(opusFitBtn.dataset.tw);
+    const th = Number(opusFitBtn.dataset.th);
+    if (!Number.isFinite(tw) || !Number.isFinite(th)) return;
+    C.width.set(tw);
+    C.height.set(th);
+    if (editor?.getMode?.() !== "四向扩图") editor?.resizeTo?.(tw, th);
+    syncResolution();
+    scheduleEstimate();
+    const steps = Number(C.steps?.get?.()) || 28;
+    const stepTip = steps > 28 ? `（当前 ${steps} 步 > 28，降到 28 步以内即 0 点数）` : "（0 点数，已同步画布与分辨率）";
+    toast(`📐 已等比调整至 Opus 免费尺寸 ${tw} × ${th} ${stepTip}`, "success", 4500);
+  });
+  opusFitBar = el("div", { class: "opus-fit-bar hidden" }, [opusFitPill, opusFitBtn]);
+  const inpaintTitle = el("div", { class: "card-title inpaint-head-row", style: "margin-top:14px;" }, [
+    el("span", { text: "🎨 图生图 / 局部重绘 / 涂鸦重绘" }),
+    opusFitBar,
+  ]);
   const editorWrap = el("div");
   editor = imageEditor(editorWrap, {
     onChange: () => updateInpaintVisibility(),
+    onImportSourcePrompt: async ({ sourcePath, sourceFile, getBlob }) => {
+      let imgPath = sourcePath;
+      if (!imgPath) {
+        const upFile = sourceFile || new File([await getBlob()], "outpaint_src.png", { type: "image/png" });
+        const uploaded = await uploadFiles([upFile]);
+        imgPath = uploaded?.[0]?.path;
+      }
+      if (!imgPath) { toast("上传原图失败", "error"); return; }
+
+      let extracted = "";
+      let srcLabel = "";
+      try {
+        const meta = await post("/api/pnginfo/to-generate", { image_path: imgPath });
+        if (meta && meta.positive_prompt && String(meta.positive_prompt).trim()) {
+          extracted = String(meta.positive_prompt).trim();
+          srcLabel = "PNG 原图元数据";
+        }
+      } catch {}
+
+      if (!extracted) {
+        try {
+          toast("原图不含 NAI 元数据，正在走 WD14 反推识别场景...", "info", 4000);
+          const tagRes = await post("/api/tagger", { image_path: imgPath });
+          if (tagRes && tagRes.string && String(tagRes.string).trim()) {
+            extracted = String(tagRes.string).trim();
+            srcLabel = "WD14 AI 反推";
+          }
+        } catch (e) {
+          toast("原图既无 NAI 元数据，反推也失败了: " + e.message, "error");
+          return;
+        }
+      }
+      if (!extracted) { toast("未识别出原图提示词", "warning"); return; }
+
+      // 剥离当前画风固定正面串避免重复
+      const fixedPos = (style?.positive?.value || "").trim();
+      if (fixedPos && extracted.startsWith(fixedPos)) {
+        extracted = extracted.slice(fixedPos.length).replace(/^[,，\s]+/, "");
+      }
+      const cur = (C.positive.get() || "").trim();
+      // 保留用户已经写的补充标签 (如 legs, thigh_strap, white_legwear), 去重后合并
+      const norm = (s) => s.trim().toLowerCase().replace(/[_\s]+/g, " ");
+      const existing = cur ? cur.split(/[,，]/).map((s) => s.trim()).filter(Boolean) : [];
+      const seen = new Set(existing.map(norm));
+      const baseTags = extracted.split(/[,，]/).map((s) => s.trim()).filter((t) => t && !seen.has(norm(t)));
+      const merged = [...baseTags, ...existing].join(", ");
+      C.positive.set(merged);
+      C.positive.input.dispatchEvent(new Event("input", { bubbles: true }));
+      toast(`🧬 已从「${srcLabel}」带入原图提示词并保留你写的补充标签 ✅`, "success");
+    },
+    onOutpaintSizeChange: (w, h) => {
+      if (!w || !h) return;
+      C.width.set(w);
+      C.height.set(h);
+      syncResolution();
+      scheduleEstimate();
+    },
     // 上传基础图片后: 分辨率自动对齐到图片尺寸最接近的 64 倍数。
     // 编辑器内部已经把不是 64 倍数的图片居中裁剪过了 (cropToAlign64), 这里读到的
     // naturalWidth/Height 仍是原图尺寸, 所以要用 round64 收敛 —— 两边算法一致, 结果必然相同。
     onImageLoad: (img, info) => {
       const srcW = img.naturalWidth || img.width;
       const srcH = img.naturalHeight || img.height;
+      lastInpaintOrigSize = { w: srcW, h: srcH };
       // 用编辑器给出的权威尺寸 (居中裁剪后的 64 倍数), 避免两边各算一次出现分歧
       const w = info && info.dw ? info.dw : round64(srcW);
       const h = info && info.dh ? info.dh : round64(srcH);
@@ -2221,8 +2346,8 @@ function wireOutputActions() {
   sendPnginfoBtn.addEventListener("click", async () => {
     if (!lastOutputPath) return;
     const path = lastOutputPath;
-    const { showView } = await import("../app.js?v=20261203f");
-    const pnginfoMod = await import("./pnginfo.js?v=20261203f");
+    const { showView } = await import("../app.js?v=20261203y");
+    const pnginfoMod = await import("./pnginfo.js?v=20261203y");
     await showView("pnginfo");
     // openWithImage: 渲染完成后经模块命名空间实时取用 (pnginfoPicker 是 export let, 首渲染才赋值),
     // 并强制切回"读取信息"页签 —— 否则上次停留的反推/抹除页签会一直显示旧图片, 看起来像"发送了以前的图"
@@ -2462,6 +2587,81 @@ function round64(v) {
 const MAX_RESOLUTION_LABEL = "1536×2048";
 const MAX_RESOLUTION_PIXELS = 1536 * 2048;
 const MIN_SIDE = 64;
+const OPUS_FREE_MAX_PIXELS = 1024 * 1024;
+
+/** 计算在 Opus 免费像素上限 (w × h ≤ 1024×1024, 64 像素对齐) 内最贴近原图宽高比的尺寸 */
+function fitOpusFreeSize(srcW, srcH) {
+  const w0 = Math.max(MIN_SIDE, Number(srcW) || 1024);
+  const h0 = Math.max(MIN_SIDE, Number(srcH) || 1024);
+  const ratio = w0 / h0;
+  const idealW = Math.sqrt(OPUS_FREE_MAX_PIXELS * ratio);
+  const idealH = Math.sqrt(OPUS_FREE_MAX_PIXELS / ratio);
+  const baseW = Math.max(MIN_SIDE, Math.floor(idealW / 64) * 64);
+  const baseH = Math.max(MIN_SIDE, Math.floor(idealH / 64) * 64);
+
+  let best = { w: 1024, h: 1024, err: Infinity, area: 0 };
+  for (let dw = -3; dw <= 3; dw++) {
+    const cw = baseW + dw * 64;
+    if (cw < MIN_SIDE || cw > 2048) continue;
+    for (let dh = -3; dh <= 3; dh++) {
+      const ch = baseH + dh * 64;
+      if (ch < MIN_SIDE || ch > 2048) continue;
+      const area = cw * ch;
+      if (area > OPUS_FREE_MAX_PIXELS) continue;
+      const err = Math.abs(cw / ch - ratio) / ratio;
+      // 优先保持原图比例 (误差差 > 1.5% 时选更准的; 比例接近时优先选像素更大更清晰的)
+      const better =
+        err + 0.015 < best.err ||
+        (Math.abs(err - best.err) <= 0.015 && area > best.area) ||
+        (area === best.area && err < best.err);
+      if (better) best = { w: cw, h: ch, err, area };
+    }
+  }
+  return { w: best.w, h: best.h };
+}
+
+function updateOpusFitBar() {
+  if (!opusFitBar || !opusFitPill || !opusFitBtn) return;
+  const hasImg = !!editor?.hasImage?.();
+  opusFitBar.classList.toggle("hidden", !hasImg);
+  if (!hasImg) {
+    lastInpaintOrigSize = null;
+    return;
+  }
+  const curW = Math.max(MIN_SIDE, Number(C.width?.get?.()) || 832);
+  const curH = Math.max(MIN_SIDE, Number(C.height?.get?.()) || 1216);
+  const curArea = curW * curH;
+  const isOutpaint = editor?.getMode?.() === "四向扩图";
+  const outSz = isOutpaint ? editor?.getOutpaintSize?.() : null;
+  const refW = (outSz && outSz.w > 0) ? outSz.w : (lastInpaintOrigSize?.w || curW);
+  const refH = (outSz && outSz.h > 0) ? outSz.h : (lastInpaintOrigSize?.h || curH);
+  const target = fitOpusFreeSize(refW, refH);
+  const aligned = curW % 64 === 0 && curH % 64 === 0;
+  const isFree = aligned && curArea <= OPUS_FREE_MAX_PIXELS;
+
+  opusFitBtn.dataset.tw = String(target.w);
+  opusFitBtn.dataset.th = String(target.h);
+
+  if (!isFree) {
+    opusFitPill.textContent = `⚠️ ${curW}×${curH} 超出免费尺寸`;
+    opusFitPill.className = "opus-fit-pill opus-fit-warn";
+    opusFitBtn.textContent = `📐 缩至 Opus 免费尺寸 (${target.w}×${target.h})`;
+    opusFitBtn.className = "btn btn-sm btn-primary opus-fit-btn";
+    opusFitBtn.classList.remove("hidden");
+  } else {
+    opusFitPill.textContent = `✅ Opus 免费尺寸 (${curW}×${curH})`;
+    opusFitPill.className = "opus-fit-pill opus-fit-ok";
+    // 若当前图明显偏小 (面积低于免费上限 85%) 且能等比放大到免费上限, 提供一个温和的可选按钮
+    const canFillUp = (curW !== target.w || curH !== target.h) && curArea < target.w * target.h * 0.85;
+    if (canFillUp) {
+      opusFitBtn.textContent = `📐 等比铺满免费上限 (${target.w}×${target.h})`;
+      opusFitBtn.className = "btn btn-sm opus-fit-btn";
+      opusFitBtn.classList.remove("hidden");
+    } else {
+      opusFitBtn.classList.add("hidden");
+    }
+  }
+}
 
 /** 校验分辨率是否合法, 合法返回 null, 否则返回给用户看的错误说明。
  *  规则: 宽高均为不小于 64 的数, 且 宽 × 高 ≤ 1536 × 2048。 */
@@ -2571,6 +2771,7 @@ function syncResolution() {
   C.resolution.set(res);
   charRegion?.refresh?.();
   updateResHint();
+  updateOpusFitBar();
 }
 
 /**
@@ -2579,7 +2780,7 @@ function syncResolution() {
  * 只在用户手动改宽/高或切换分辨率预设时调用 —— 上传图片时图片本身就是画布尺寸, 无需调整。
  */
 function syncEditorResolution() {
-  if (!editor?.hasImage?.()) return;
+  if (!editor?.hasImage?.() || editor?.getMode?.() === "四向扩图") return;
   const rawW = Number(C.width.get());
   const rawH = Number(C.height.get());
   if (!Number.isFinite(rawW) || !Number.isFinite(rawH) || rawW < MIN_SIDE || rawH < MIN_SIDE) return;
@@ -2593,8 +2794,23 @@ function syncEditorResolution() {
 function updateInpaintVisibility() {
   if (!inpaintCtlRow) return;
   inpaintCtlRow.classList.toggle("hidden", !editor.hasImage());
+  const curMode = editor?.getMode?.() || "图生图";
+  if (curMode !== lastEditorMode) {
+    if (curMode === "四向扩图" && C.inpaintStrength) {
+      savedStrengthBeforeOutpaint = C.inpaintStrength.get();
+      if (savedStrengthBeforeOutpaint < 0.95) {
+        C.inpaintStrength.set(0.99);
+        toast("🖼️ 四向扩图已自动将重绘强度调至 0.99（原图中心锁定不变，防止外扩生成画框/窗户）", "info", 4200);
+      }
+    } else if (lastEditorMode === "四向扩图" && savedStrengthBeforeOutpaint !== null && C.inpaintStrength) {
+      C.inpaintStrength.set(savedStrengthBeforeOutpaint);
+      savedStrengthBeforeOutpaint = null;
+    }
+    lastEditorMode = curMode;
+  }
   // 裁剪重绘的框选状态会影响分辨率上限的判定 (见 onGenerate / updateResHint), 这里一并刷新
   updateResHint();
+  updateOpusFitBar();
 }
 
 // ---------------- 收集请求 ----------------
@@ -2613,7 +2829,7 @@ async function collectRequest({ forEstimate = false } = {}) {
       mask_strength: C.maskStrength.get(),
     };
   } else {
-    inpaint = await editor.exportImages();
+    inpaint = await editor.exportImages({ targetW: Number(C.width.get()) || 832, targetH: Number(C.height.get()) || 1216 });
     inpaint.strength = C.inpaintStrength.get();
     inpaint.noise = C.inpaintNoise.get();
     inpaint.mask_strength = C.maskStrength.get();
@@ -2913,6 +3129,44 @@ export function setGenerateState(state, opts = {}) {
     } else {
       C.negative.set(state.negative_prompt);
       if (String(state.negative_prompt).trim() && applyPresetOption(C.uc, "None")) switched.push("负面预设 → None");
+    }
+  }
+  // 自动识别并复原「画风预设」: 匹配对应画风后自动选中它，并把固定正面/负面串从输入框剥离，
+  // 只留用户原本写的画面提示词（若未命中任何画风且原先选着别的画风，则清空旧画风避免下次生成串味）
+  if (style && typeof style.matchAndApplyFromMetadata === "function" && (state.positive_prompt != null || state.negative_prompt != null)) {
+    const curPos = state.positive_prompt != null ? C.positive.get() : "";
+    const curNeg = state.negative_prompt != null ? C.negative.get() : "";
+    const spRes = style.matchAndApplyFromMetadata(curPos, curNeg, textModel);
+    if (spRes?.matched) {
+      if (state.positive_prompt != null) C.positive.set(spRes.positive);
+      if (state.negative_prompt != null) C.negative.set(spRes.negative);
+      switched.push(`画风预设 → ${spRes.displayName}`);
+      stripped.push("画风固定词");
+    } else {
+      if (spRes?.cleared) {
+        switched.push("画风预设 → 未命中已存预设");
+      }
+      // 未命中已存预设时，自动识别其中的画师串并拆入左侧「固定正面提示词」草稿，正面框只留角色/画面主体词
+      if (state.positive_prompt != null && curPos.trim()) {
+        const snapshotPos = curPos;
+        post("/api/studio-profiles/split-artists", { positive_prompt: snapshotPos })
+          .then((splitRes) => {
+            if (!splitRes || !splitRes.style_positive) return;
+            // 若期间用户已手动改动正面框，避免覆盖
+            if (C.positive.get() !== snapshotPos) return;
+            style.setDraftStyle?.(splitRes.style_positive);
+            C.positive.set(splitRes.subject_positive || "");
+            if (!opts.silent) {
+              const cnt = Array.isArray(splitRes.matched_artists) ? splitRes.matched_artists.length : 0;
+              toast(
+                `🎨 未命中已存预设，已自动将 ${cnt || "该图"} 位画师拆入左侧「固定正面提示词」草稿（换角色即可直接跑，满意可顺手保存）`,
+                "info",
+                4500
+              );
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
   // opts.silent: 后台同步路径 (画廊"发送到法术解析"顺带更新图片生成表单) 不弹提示;

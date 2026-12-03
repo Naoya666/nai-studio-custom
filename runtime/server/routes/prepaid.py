@@ -37,6 +37,7 @@ class Profile(BaseModel):
     guidance: float = Field(ge=0, le=10)
     rescale: float = Field(ge=0, le=1)
     starred: bool = False
+    dual_model: bool = False
 
 
 class StarPayload(BaseModel):
@@ -467,3 +468,463 @@ async def api_studio_generate(req: StudioDispatchRequest):
             "X-NAI-Message": quote(str(msg or ""), safe=""),
         },
     )
+
+
+# ==============================================================================
+# Danbooru 站内搜图 & 贴链接抄作业代理 (免浏览器翻墙 / 免跨域 / 无 CF 盾卡顿)
+# ==============================================================================
+
+_DANBOORU_UA = "NAI-Studio-Custom/1.0"
+_DANBOORU_BASE = "https://danbooru.donmai.us"
+_DANBOORU_ALLOWED_HOSTS = {"cdn.donmai.us", "danbooru.donmai.us", "safebooru.donmai.us"}
+_DANBOORU_JUNK_GENERAL = {
+    "watermark", "web_address", "twitter_username", "patreon_username",
+    "artist_name", "signature", "dated", "copyright_notice", "text", "logo",
+    "english_text", "japanese_text", "chinese_text", "korean_text",
+    "commentary", "commentary_request", "translated", "translation_request",
+    "speech_bubble", "comic", "4koma", "scan", "photoshop_(medium)",
+    "highres", "absurdres", "incredibly_absurdres", "bad_id", "bad_pixiv_id",
+    "bad_twitter_id", "tagme", "artist_request", "character_request",
+}
+_ZH_REVERSE_CACHE = None
+
+
+def _get_danbooru_zh_map() -> dict:
+    try:
+        from server.routes.library import _get_zh_map
+        return _get_zh_map() or {}
+    except Exception:
+        return {}
+
+
+def _lookup_tag_zh(tag_raw: str, zh_map: dict) -> str:
+    if not zh_map:
+        return ""
+    k1 = tag_raw.strip().lower()
+    k2 = k1.replace("_", " ")
+    k3 = k1.replace(" ", "_")
+    return zh_map.get(k1) or zh_map.get(k2) or zh_map.get(k3) or ""
+
+
+def _search_zh_to_en(query: str, limit: int = 10) -> list[dict]:
+    global _ZH_REVERSE_CACHE
+    q = query.strip().lower()
+    if not q:
+        return []
+    zh_map = _get_danbooru_zh_map()
+    if _ZH_REVERSE_CACHE is None and zh_map:
+        # 缓存为 (en_tag_underscored, zh_text, zh_lower) 列表, 去重保留下划线标准名
+        seen = set()
+        items = []
+        for k, v in zh_map.items():
+            if not v or not k:
+                continue
+            raw = str(k).strip().lower().replace(" ", "_")
+            if raw in seen:
+                continue
+            seen.add(raw)
+            vs = str(v).strip()
+            items.append((raw, vs, vs.lower()))
+        _ZH_REVERSE_CACHE = items
+    rows = _ZH_REVERSE_CACHE or []
+    exact = []
+    prefix = []
+    contains = []
+    for raw, vs, vl in rows:
+        if vl == q:
+            exact.append((raw, vs))
+        elif vl.startswith(q) or (f"/{q}" in vl) or (f"、{q}" in vl) or (f",{q}" in vl):
+            prefix.append((raw, vs))
+        elif q in vl:
+            contains.append((raw, vs))
+        if len(exact) + len(prefix) >= limit * 3:
+            break
+    merged = (exact + prefix + contains)[:limit]
+    return [{"value": raw, "label": raw.replace("_", " "), "zh": vs, "count": 0} for raw, vs in merged]
+
+
+def _format_danbooru_post(post: dict, zh_map: dict) -> dict | None:
+    from urllib.parse import quote as _q
+
+    pid = post.get("id")
+    preview = post.get("preview_file_url") or ""
+    sample = post.get("large_file_url") or post.get("file_url") or preview
+    if not pid or not preview:
+        return None
+    # 过滤视频/动图等无法预览或不适合作参考的格式
+    ext = str(post.get("file_ext") or "").lower()
+    if ext in {"mp4", "webm", "zip", "swf"}:
+        return None
+
+    def _split_tags(field_name: str, check_junk: bool = False):
+        raw_str = str(post.get(field_name) or "").strip()
+        if not raw_str:
+            return []
+        out = []
+        for tok in raw_str.split():
+            clean = tok.replace("_", " ")
+            item = {
+                "raw": tok,
+                "tag": clean,
+                "zh": _lookup_tag_zh(tok, zh_map),
+            }
+            if check_junk:
+                item["junk"] = tok.lower() in _DANBOORU_JUNK_GENERAL
+            out.append(item)
+        return out
+
+    return {
+        "id": int(pid),
+        "score": int(post.get("score") or 0),
+        "rating": str(post.get("rating") or "g"),
+        "width": int(post.get("image_width") or 0),
+        "height": int(post.get("image_height") or 0),
+        "thumb_url": f"/api/danbooru/image?url={_q(preview, safe='')}",
+        "sample_url": f"/api/danbooru/image?url={_q(sample, safe='')}",
+        "artists": _split_tags("tag_string_artist"),
+        "characters": _split_tags("tag_string_character"),
+        "copyrights": _split_tags("tag_string_copyright"),
+        "general": _split_tags("tag_string_general", check_junk=True),
+    }
+
+
+@router.get("/api/danbooru/autocomplete")
+async def danbooru_autocomplete(q: str = "", limit: int = 10):
+    query = (q or "").strip()
+    limit = max(1, min(20, int(limit or 10)))
+    if not query:
+        return {"items": []}
+    # 中文输入直接走本地 32 万词库反查英文标签
+    if re.search(r"[\u4e00-\u9fff]", query):
+        return {"items": _search_zh_to_en(query, limit=limit)}
+
+    zh_map = _get_danbooru_zh_map()
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": _DANBOORU_UA}) as client:
+            r = await client.get(
+                f"{_DANBOORU_BASE}/autocomplete.json",
+                params={"search[query]": query, "search[type]": "tag_query", "limit": limit},
+            )
+            r.raise_for_status()
+            data = r.json()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Danbooru 标签联想失败: {e}")
+
+    items = []
+    if isinstance(data, list):
+        for row in data[:limit]:
+            val = str(row.get("value") or "").strip()
+            if not val:
+                continue
+            items.append({
+                "value": val,
+                "label": str(row.get("label") or val.replace("_", " ")),
+                "zh": _lookup_tag_zh(val, zh_map),
+                "count": int(row.get("post_count") or 0),
+            })
+    return {"items": items}
+
+
+@router.get("/api/danbooru/search")
+async def danbooru_search(q: str = "", rating: str = "all", page: int = 1, limit: int = 18):
+    raw_q = (q or "").strip()
+    page = max(1, min(100, int(page or 1)))
+    limit = max(1, min(24, int(limit or 18)))
+    safe_only = (rating or "").lower() in {"safe", "g", "general"}
+    zh_map = _get_danbooru_zh_map()
+
+    # 1) 判断是否为 Danbooru/Safebooru 链接或纯帖子 ID
+    m_url = re.search(r"(?:danbooru|safebooru)\.donmai\.us/posts/(\d+)", raw_q, re.I)
+    m_id = re.fullmatch(r"(\d{4,10})", raw_q)
+    post_id = (m_url.group(1) if m_url else (m_id.group(1) if m_id else None))
+
+    if post_id:
+        try:
+            async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": _DANBOORU_UA}) as client:
+                r = await client.get(f"{_DANBOORU_BASE}/posts/{post_id}.json")
+                if r.status_code == 404:
+                    return {"mode": "post", "posts": [], "page": 1, "has_more": False, "note": f"未找到帖子 #{post_id}"}
+                r.raise_for_status()
+                post = r.json()
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"拉取 Danbooru 帖子 #{post_id} 失败: {e}")
+        formatted = _format_danbooru_post(post, zh_map) if isinstance(post, dict) else None
+        if not formatted:
+            return {"mode": "post", "posts": [], "page": 1, "has_more": False, "note": f"帖子 #{post_id} 为动图/受限图，无法预览"}
+        return {"mode": "post", "posts": [formatted], "page": 1, "has_more": False, "note": f"已精准解析帖子 #{post_id}"}
+
+    # 2) 按关键词搜索 (兼容中文自动转英文 + 严格遵守匿名 2 标签上限)
+    norm_q = re.sub(r"[,，]+", " ", raw_q).strip()
+    raw_tokens = [t.strip() for t in norm_q.split() if t.strip()]
+    tokens = []
+    notes = []
+    for tok in raw_tokens[:2]:
+        if re.search(r"[\u4e00-\u9fff]", tok):
+            hits = _search_zh_to_en(tok, limit=1)
+            if hits:
+                en = hits[0]["value"]
+                tokens.append(en)
+                notes.append(f"「{tok}」→ {en}")
+            else:
+                notes.append(f"未在词库找到「{tok}」，建议点联想词或输英文")
+        else:
+            tokens.append(tok)
+
+    if len(raw_tokens) > 2:
+        notes.append("Danbooru 匿名搜索最多 2 个标签，已取前 2 个")
+
+    if len(tokens) == 0:
+        if raw_tokens:
+            return {"mode": "search", "posts": [], "page": page, "has_more": False, "note": "；".join(notes)}
+        query_tags = "order:rank rating:g" if safe_only else "order:rank"
+        notes.append("今日热门全年龄" if safe_only else "今日热门高赞")
+    elif len(tokens) == 1:
+        query_tags = f"{tokens[0]} rating:g" if safe_only else f"{tokens[0]} order:score"
+    else:
+        query_tags = " ".join(tokens[:2])
+
+    fetch_limit = min(80, max(limit * 3, 60))
+    try:
+        async with httpx.AsyncClient(timeout=14.0, headers={"User-Agent": _DANBOORU_UA}) as client:
+            r = await client.get(
+                f"{_DANBOORU_BASE}/posts.json",
+                params={"tags": query_tags, "page": page, "limit": fetch_limit},
+            )
+            r.raise_for_status()
+            rows = r.json()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Danbooru 搜索失败: {e}")
+
+    posts = []
+    if isinstance(rows, list):
+        for row in rows:
+            if safe_only and str(row.get("rating") or "") != "g":
+                continue
+            item = _format_danbooru_post(row, zh_map)
+            if item:
+                posts.append(item)
+            if len(posts) > limit:
+                break
+
+    raw_len = len(rows) if isinstance(rows, list) else 0
+    has_more = (len(posts) > limit) or (raw_len >= fetch_limit)
+    posts = posts[:limit]
+    return {
+        "mode": "search",
+        "posts": posts,
+        "page": page,
+        "has_more": has_more,
+        "note": " · ".join(notes),
+    }
+
+
+@router.get("/api/danbooru/image")
+async def danbooru_image_proxy(url: str = ""):
+    u = (url or "").strip()
+    parts = urlsplit(u)
+    if parts.scheme != "https" or (parts.hostname or "").lower() not in _DANBOORU_ALLOWED_HOSTS:
+        raise HTTPException(status_code=400, detail="不允许的图片来源地址")
+    try:
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=False,
+            headers={"User-Agent": _DANBOORU_UA, "Referer": f"{_DANBOORU_BASE}/"},
+        ) as client:
+            r = await client.get(u)
+            if r.status_code != 200:
+                raise HTTPException(status_code=502, detail=f"上游图片返回 {r.status_code}")
+            ctype = r.headers.get("content-type", "image/jpeg").split(";")[0].strip()
+            if not ctype.startswith("image/"):
+                raise HTTPException(status_code=502, detail="上游响应非图片")
+            return Response(
+                content=r.content,
+                status_code=200,
+                media_type=ctype,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"代理图片失败: {e}")
+
+
+_KNOWN_ARTISTS_CACHE = None
+
+
+def _get_known_artists() -> set[str]:
+    global _KNOWN_ARTISTS_CACHE
+    if _KNOWN_ARTISTS_CACHE is not None:
+        return _KNOWN_ARTISTS_CACHE
+    known = set()
+    for fname in ("artists.txt", "artists_backup.txt"):
+        fp = BASE_DIR / "plugins" / "anr_plugin_random_artists" / fname
+        if fp.is_file():
+            for line in fp.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if s.lower().startswith("artist:"):
+                    s = s[7:].strip()
+                if s:
+                    known.add(" ".join(s.lower().replace("_", " ").split()))
+                    known.add(" ".join(s.lower().split()))
+    _KNOWN_ARTISTS_CACHE = known
+    return known
+
+
+@router.post("/api/studio-profiles/extract-style")
+async def extract_style_from_image(payload: dict):
+    """从任意含 NAI 元数据的图片中自动剥离官方质量/负面预设并提取画师/画风串，供画廊一键存为画风预设。"""
+    from utils.services import pnginfo as pnginfo_service
+    from utils.variable import return_quality_tags, return_undesired_contentc_preset
+
+    image_path = str(payload.get("image_path") or "").strip()
+    if not image_path:
+        raise HTTPException(status_code=400, detail="请先指定图片路径")
+    try:
+        meta = pnginfo_service.pnginfo_to_generate(image_path)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"该图片不含可解析的 NAI 元数据: {e}")
+
+    model = str(meta.get("model") or "nai-diffusion-5-full")
+    raw_pos = str(meta.get("positive_prompt") or "").strip()
+    raw_neg = str(meta.get("negative_prompt") or "").strip()
+
+    # 剥离官方质量预设尾巴
+    for qp in ("Standard", "Light"):
+        try:
+            qtags = return_quality_tags(model, qp)
+            if qtags and raw_pos.lower().endswith(qtags.lower()):
+                raw_pos = raw_pos[:-len(qtags)].rstrip(" ,，")
+                break
+        except Exception:
+            pass
+    # 剥离官方 UC 预设开头
+    for ucp in ("Heavy", "Light", "Furry Focus", "Human Focus"):
+        try:
+            utags = return_undesired_contentc_preset(model, ucp)
+            if utags and raw_neg.lower().startswith(utags.lower()):
+                raw_neg = raw_neg[len(utags):].lstrip(" ,，")
+                break
+        except Exception:
+            pass
+
+    known = _get_known_artists()
+    style_tokens = []
+    matched_artists = []
+
+    def _core(tok: str) -> str:
+        s = tok.strip()
+        s = re.sub(r"^[+-]?\d+(?:\.\d+)?::", "", s)
+        s = re.sub(r"::$", "", s).strip()
+        while (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+            s = s[1:-1].strip()
+        s = s.strip(" ,，")
+        if s.lower().startswith("artist:"):
+            s = s[7:].strip()
+        return s
+
+    # 按逗号拆分 (保留带 N::...:: 的权重块)
+    parts = re.split(r"(?<!::),\s*", raw_pos)
+    for part in parts:
+        p = part.strip()
+        if not p:
+            continue
+        core = _core(p)
+        if not core:
+            continue
+        low = " ".join(core.lower().split())
+        low_sp = low.replace("_", " ")
+        is_artist = (
+            "artist:" in p.lower()
+            or low in known
+            or low_sp in known
+            or bool(re.fullmatch(r"year[ _]?202\d", low))
+        )
+        if is_artist:
+            style_tokens.append(p)
+            if not re.fullmatch(r"year[ _]?202\d", low) and core not in matched_artists:
+                matched_artists.append(core)
+
+    return {
+        "style_positive": ", ".join(style_tokens),
+        "full_positive": raw_pos,
+        "negative_prompt": raw_neg,
+        "matched_artists": matched_artists,
+        "model": model,
+        "sampler": meta.get("sampler") or "",
+        "steps": meta.get("steps") or 23,
+        "guidance": meta.get("scale") if meta.get("scale") is not None else 6.5,
+        "rescale": meta.get("cfg_rescale") if meta.get("cfg_rescale") is not None else 0.0,
+    }
+
+
+class DeleteProfilePayload(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/api/studio-profiles/delete")
+def delete_profile(payload: DeleteProfilePayload):
+    target_name = payload.name.strip()
+    key = _profile_key(target_name)
+    target = profile_dir / (key + ".json")
+    cover = cover_dir / (key + ".webp")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"未找到画风预设: {target_name}")
+    with write_lock:
+        target.unlink(missing_ok=True)
+        cover.unlink(missing_ok=True)
+    return {"ok": True, "name": target_name}
+
+
+def _split_style_and_subject(raw_pos: str) -> tuple[str, str, list[str]]:
+    known = _get_known_artists()
+    style_tokens = []
+    subject_tokens = []
+    matched_artists = []
+
+    def _core(tok: str) -> str:
+        s = tok.strip()
+        s = re.sub(r"^[+-]?\d+(?:\.\d+)?::", "", s)
+        s = re.sub(r"::$", "", s).strip()
+        while (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+            s = s[1:-1].strip()
+        s = s.strip(" ,，")
+        if s.lower().startswith("artist:"):
+            s = s[7:].strip()
+        return s
+
+    parts = re.split(r"(?<!::),\s*", str(raw_pos or "").strip())
+    for part in parts:
+        p = part.strip()
+        if not p:
+            continue
+        core = _core(p)
+        if not core:
+            subject_tokens.append(p)
+            continue
+        low = " ".join(core.lower().split())
+        low_sp = low.replace("_", " ")
+        is_artist = (
+            "artist:" in p.lower()
+            or low in known
+            or low_sp in known
+            or bool(re.fullmatch(r"year[ _]?202\d", low))
+        )
+        if is_artist:
+            style_tokens.append(p)
+            if not re.fullmatch(r"year[ _]?202\d", low) and core not in matched_artists:
+                matched_artists.append(core)
+        else:
+            subject_tokens.append(p)
+
+    return ", ".join(style_tokens), ", ".join(subject_tokens), matched_artists
+
+
+@router.post("/api/studio-profiles/split-artists")
+async def split_artists_endpoint(payload: dict):
+    raw_pos = str(payload.get("positive_prompt") or "").strip()
+    style_pos, subject_pos, matched = _split_style_and_subject(raw_pos)
+    return {
+        "style_positive": style_pos,
+        "subject_positive": subject_pos,
+        "matched_artists": matched,
+    }

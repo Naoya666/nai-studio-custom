@@ -15,6 +15,6 @@ export { renderTabs } from "./components/tabs.js";
 export { openLightbox } from "./components/lightbox.js";
 export { gallery } from "./components/gallery.js";
 export { initLogConsole } from "./components/log.js";
-export { imageEditor } from "./components/editor.js";
+export { imageEditor } from "./components/editor.js?v=20261203y";
 export { characterRegionPicker } from "./components/region.js";
 export { roleList } from "./components/roles.js";

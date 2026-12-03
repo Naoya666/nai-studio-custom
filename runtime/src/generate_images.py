@@ -498,6 +498,32 @@ def _prepare_inpaint_inputs(inpaint: dict | None, width: int, height: int):
     )
 
 
+
+def _compose_outpaint_result(raw_path: str, orig_bg: Image.Image, mask_bin_path: str) -> Image.Image:
+    """对齐 NovelAI 官网与 nai-atelier 的扩图羽化回贴:
+    - 扩图蒙版内 (白色区域) 100% 保留 AI 生成像素, 绝不混入白底残留;
+    - 向原图保留区内侧做柔和羽化过渡, 消除硬拼接线同时保护中心原图无损。
+    """
+    import numpy as np
+    from PIL import ImageFilter
+
+    with Image.open(raw_path) as gen_raw:
+        gen_img = gen_raw.convert("RGBA")
+    size = gen_img.size
+    orig = orig_bg.convert("RGBA")
+    if orig.size != size:
+        orig = orig.resize(size, Image.Resampling.LANCZOS)
+    with Image.open(mask_bin_path) as m_raw:
+        m_img = m_raw.convert("L")
+    if m_img.size != size:
+        m_img = m_img.resize(size, Image.Resampling.NEAREST)
+    # 膨胀约 12px 进入原图保留区再高斯羽化, 同时把原始白色蒙版区强制锁回 255
+    dilated = m_img.filter(ImageFilter.MaxFilter(size=25))
+    blurred = dilated.filter(ImageFilter.GaussianBlur(radius=10))
+    alpha_arr = np.maximum(np.array(blurred, dtype=np.uint8), np.array(m_img, dtype=np.uint8))
+    alpha_mask = Image.fromarray(alpha_arr, mode="L")
+    return Image.composite(gen_img, orig, alpha_mask)
+
 def _paste_crop_back(patch_path: str, crop_ctx: dict) -> Image.Image:
     """裁剪重绘: 把生成的裁剪块贴回原图对应位置, 返回**原图尺寸**的图像。
 
@@ -938,6 +964,7 @@ def generate(request: dict, preview: bool = True) -> tuple[list[str], str]:
 
         # 5. 图生图 / 重绘
         crop_ctx = None  # 裁剪重绘的贴回说明; 其它模式恒为 None
+        outpaint_ctx = None  # 四向扩图羽化回贴上下文 (对齐官网/nai-atelier)
         inpaint_inputs = _prepare_inpaint_inputs(inpaint, width, height)
         if inpaint_inputs:
             inpaint_image, inpaint_mask, inpaint_composite, crop_ctx = inpaint_inputs
@@ -999,6 +1026,15 @@ def generate(request: dict, preview: bool = True) -> tuple[list[str], str]:
                 # 注意顺序: 先校验再映射, 校验失败时不会留下被改写过的半成品文件。
                 image_kwargs["mask"] = image_to_base64(resize_image(change_the_mask_color(ensure_mask_grid(mask_path))))
             json_data = func(json_data, **image_kwargs)
+            if _type == "inpaint" and inpaint.get("outpaint"):
+                # 对齐 NovelAI 官网与 nai-atelier 扩图协议:
+                # 关闭服务端硬覆盖回贴, 由客户端羽化合成; 满重绘时走纯 infill (不发 img2img strength)
+                json_data["parameters"]["add_original_image"] = False
+                if float(inpaint.get("mask_strength", 1)) >= 0.99:
+                    json_data["parameters"]["inpaintImg2ImgStrength"] = 1.0
+                    json_data["parameters"].pop("strength", None)
+                    json_data["parameters"].pop("color_correct", None)
+                outpaint_ctx = {"bg": inpaint_image, "mask_path": mask_path}
 
         # 6. 保存请求并生成 (wildcards 只解析一次, 重试沿用同一份请求)
         # 本次请求的原始体: **必须放在共享位置**, 不能按任务隔离。
@@ -1025,6 +1061,15 @@ def generate(request: dict, preview: bool = True) -> tuple[list[str], str]:
                 _paste_crop_back(crop_raw_path, crop_ctx).save(buffer, format="PNG")
                 path = image_generator.save(buffer.getvalue(), _type, json_data["parameters"]["seed"])
                 revert_image_info(crop_raw_path, path)
+            elif outpaint_ctx:
+                # 四向扩图: 服务端 add_original_image=False 返回完整生成图, 本地按羽化蒙版无痕贴回原图并保留 NAI 元数据
+                op_raw_path = str(job_temp_path("outpaint_raw.png"))
+                with open(op_raw_path, "wb") as f:
+                    f.write(image_data)
+                buffer = BytesIO()
+                _compose_outpaint_result(op_raw_path, outpaint_ctx["bg"], outpaint_ctx["mask_path"]).save(buffer, format="PNG")
+                path = image_generator.save(buffer.getvalue(), _type, json_data["parameters"]["seed"])
+                revert_image_info(op_raw_path, path)
             else:
                 path = image_generator.save(image_data, _type, json_data["parameters"]["seed"])
             if not path:

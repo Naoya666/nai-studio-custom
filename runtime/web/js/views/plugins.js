@@ -5,6 +5,7 @@ import { $, $$, el, clear, toast, bus, makeField, closeToastNode } from "../ui.j
 import { get, post, imageUrl, openDir, waitBackendBack } from "../api.js";
 import { gallery } from "../components.js";
 import { drawBetaChart } from "../dist_chart.js";
+import { attachRaCountControl, attachRaStatusBar, updateRaPreviewTools, enhanceRaPromptFields, stripMutedTags } from "../components/randomArtistsEnhance.js?v=20261203y";
 
 let S = null;
 
@@ -105,6 +106,7 @@ function ensurePreviewBox(jobId, jobName = "") {
   }
   if (!parent) return null;
   box = el("div", { id, class: "plugin-preview hidden" });
+  if (m && m[1]) box.dataset.plugin = m[1];
   const img = el("img", { class: "plugin-preview-img", alt: "预览" });
   img.addEventListener("click", () => {
     if (!img.src) return;
@@ -123,6 +125,14 @@ bus.on("job:event", (ev) => {
   if (ev.name !== "preview") return;
   const target = ensurePreviewBox(ev.id, ev.job_name);
   if (!target) return;
+  if (target.dataset.plugin === "anr_plugin_random_artists" || (ev.job_name || "").startsWith("plugin:anr_plugin_random_artists/")) {
+    if (ev.image) target.classList.remove("hidden");
+    updateRaPreviewTools(target, fieldRegistry, {
+      ...(ev.prompt !== undefined ? { promptText: ev.prompt } : {}),
+      ...(ev.image ? { imagePath: ev.image } : {}),
+    });
+    return;
+  }
   const p = target.querySelector(".preview-prompt");
   if (p && ev.prompt !== undefined) p.textContent = ev.prompt;
   const img = target.querySelector("img");
@@ -163,8 +173,13 @@ bus.on("job:done", (ev) => {
   if (previewBox) previewBox.classList.remove("generating");
   // 实时预览容器也展示最终图 (无输出框的动作, 如随机画风生成)
   if (ev.image && previewBox) {
-    const pvImg = previewBox.querySelector("img");
-    if (pvImg) { pvImg.src = imageUrl(ev.image); previewBox.classList.remove("hidden"); }
+    if ((ev.name || "").startsWith("plugin:anr_plugin_random_artists/")) {
+      previewBox.classList.remove("hidden");
+      updateRaPreviewTools(previewBox, fieldRegistry, { promptText: ev.prompt || ev.text || undefined, imagePath: ev.image });
+    } else {
+      const pvImg = previewBox.querySelector("img");
+      if (pvImg) { pvImg.src = imageUrl(ev.image); previewBox.classList.remove("hidden"); }
+    }
   }
   if (target) {
     if (ev.images?.length) {
@@ -667,6 +682,11 @@ function renderPanel(plugin, panel, body) {
   });
   bindChartThemeObserver();
 
+  let syncRaCapsules = null;
+  if (plugin.name === "anr_plugin_random_artists" && panel.id === "prompt") {
+    syncRaCapsules = enhanceRaPromptFields(controls);
+  }
+
   // 恢复上次使用的表单值 (服务器端持久化, 换浏览器仍生效)
   (async () => {
     try {
@@ -682,6 +702,7 @@ function renderPanel(plugin, panel, body) {
       });
       // 恢复的模型值也要同步采样器/调度器选项
       if (applyModelOptions) { try { applyModelOptions(); } catch {} }
+      if (syncRaCapsules) syncRaCapsules();
       chartRedraws.forEach((fn) => fn());
       runAllShowIf();
     } catch {}
@@ -703,6 +724,10 @@ function renderPanel(plugin, panel, body) {
       const payload = {};
       // 跨面板取值: 动作可能引用其他面板的字段 (如生成按钮引用模型/提示词等)
       for (const id of action.inputs || []) payload[id] = fieldRegistry.get(id)?.getValue();
+      if (plugin.name === "anr_plugin_random_artists") {
+        if (typeof payload.artists_positive === "string") payload.artists_positive = stripMutedTags(payload.artists_positive);
+        if (typeof payload.artists_negative === "string") payload.artists_negative = stripMutedTags(payload.artists_negative);
+      }
       const out = outputMap[action.id];
       btn.disabled = true;
       if (out) {
@@ -717,6 +742,7 @@ function renderPanel(plugin, panel, body) {
         let pvBox = document.getElementById(previewId);
         if (!pvBox) {
           pvBox = el("div", { id: previewId, class: "plugin-preview hidden" });
+          pvBox.dataset.plugin = plugin.name;
           const pvImg = el("img", { class: "plugin-preview-img", alt: "预览" });
           // 单击最大化查看
           pvImg.addEventListener("click", () => {
@@ -786,9 +812,15 @@ function renderPanel(plugin, panel, body) {
   // 放置按钮行: 内联动作面板 -> 按钮放实底(舞台)外部的工具条; 其他 -> 顶栏 view-head
   if (actRow.children.length) {
     if (panel.inline_actions) {
+      if (plugin.name === "anr_plugin_random_artists" && panel.id === "preview") {
+        attachRaCountControl(actRow, fieldRegistry);
+      }
       const btnBar = el("div", { class: "plugin-stage-toolbar" }, [actRow]);
       body.append(btnBar);
       const stage = el("div", { class: "plugin-stage" });
+      if (plugin.name === "anr_plugin_random_artists" && panel.id === "preview") {
+        attachRaStatusBar(stage, fieldRegistry);
+      }
       if (outContainer.children.length) stage.append(outContainer);
       body.append(stage);
       previewTarget = stage;
