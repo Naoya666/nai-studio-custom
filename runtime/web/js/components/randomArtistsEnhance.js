@@ -7,9 +7,10 @@
 // ============================================================
 import { $$, el, clear, toast, bus, wildcardsButton } from "../ui.js";
 import { post, imageUrl } from "../api.js";
-import { attachTagCapsules, stripMutedTags } from "./tagCapsules.js?v=20261203z";
-import { wireAtWildcards } from "./atWildcards.js?v=20261203z";
-import { openDanbooruModal } from "./danbooruModal.js?v=20261203z";
+import { attachTagCapsules, stripMutedTags } from "./tagCapsules.js?v=20261204h";
+import { wireAtWildcards } from "./atWildcards.js?v=20261204h";
+import { openDanbooruModal } from "./danbooruModal.js?v=20261204h";
+import { openPoseWearModal } from "./posewearModal.js?v=20261204h";
 
 export { stripMutedTags };
 
@@ -770,7 +771,32 @@ export function enhanceRaPromptFields(controls) {
             });
           },
         }, [el("span", { class: "mini-ico", text: "📋" }), el("span", { class: "mini-lbl", text: "Danbooru" })]);
-        btnGroup.append(dbBtn);
+        const pwBtn = el("button", {
+          type: "button",
+          class: "mini-btn",
+          title: "PoseWear 5700+ 动作/服装/场景可视化图库 + 盲盒搭配",
+          onclick: (e) => {
+            e.preventDefault();
+            openPoseWearModal({
+              onAppend: (tags) => {
+                const cur = (ta.value || "").trim();
+                const addStr = tags.map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+                if (!addStr) return;
+                ta.value = cur ? `${cur.replace(/[,，\s]+$/, "")}, ${addStr}` : addStr;
+                ta.dispatchEvent(new Event("input", { bubbles: true }));
+                ta.dispatchEvent(new Event("change", { bubbles: true }));
+                toast(`👗 已追加 ${tags.length} 项 PoseWear 词 ✅`, "success");
+              },
+              onReplace: (tags) => {
+                ta.value = tags.map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+                ta.dispatchEvent(new Event("input", { bubbles: true }));
+                ta.dispatchEvent(new Event("change", { bubbles: true }));
+                toast(`👗 已写入 ${tags.length} 项 PoseWear 词 ✅`, "success");
+              },
+            });
+          },
+        }, [el("span", { class: "mini-ico", text: "👗" }), el("span", { class: "mini-lbl", text: "搭配词库" })]);
+        btnGroup.append(pwBtn, dbBtn);
       }
       btnGroup.append(wildcardsButton(ta, { title: spec.isPos ? "固定正面提示词" : "固定负面提示词", text: "Wildcards" }));
       headRow.append(btnGroup);

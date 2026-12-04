@@ -10,7 +10,7 @@
 // ============================================================
 import { el, clear, toast, wireAutocomplete } from "../ui.js";
 import { post } from "../api.js";
-import { tidyCleanDedupe, tidyNormalizeWeights, tidyArtistsOnly, tidyStripStyle } from "./promptTidy.js?v=20261203z";
+import { tidyCleanDedupe, tidyNormalizeWeights, tidyArtistsOnly, tidyStripStyle } from "./promptTidy.js?v=20261204h";
 
 const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
 const BREAK_TOKEN = "\n";

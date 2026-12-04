@@ -7,8 +7,8 @@
 import { el, clear, toast } from "../ui.js";
 import { get } from "../api.js";
 
-const HOT_TAGS = [
-  { label: "🔥 今日热门", q: "" },
+const HOT_TAGS_STORAGE_KEY = "nai_db_hot_tags_v1";
+const DEFAULT_HOT_TAGS = [
   { label: "蔚蓝档案", q: "blue_archive" },
   { label: "原神", q: "genshin_impact" },
   { label: "女仆装", q: "maid" },
@@ -16,6 +16,26 @@ const HOT_TAGS = [
   { label: "水手服", q: "serafuku" },
   { label: "海边蓝天", q: "beach" },
 ];
+
+function loadCustomHotTags() {
+  try {
+    const raw = localStorage.getItem(HOT_TAGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_HOT_TAGS.map((x) => ({ ...x }));
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return DEFAULT_HOT_TAGS.map((x) => ({ ...x }));
+    return arr
+      .filter((x) => x && typeof x.q === "string" && x.q.trim())
+      .map((x) => ({ label: String(x.label || x.q).trim(), q: x.q.trim() }));
+  } catch {
+    return DEFAULT_HOT_TAGS.map((x) => ({ ...x }));
+  }
+}
+
+function saveCustomHotTags(list) {
+  try {
+    localStorage.setItem(HOT_TAGS_STORAGE_KEY, JSON.stringify(list));
+  } catch {}
+}
 
 const RATING_LABEL = {
   g: { text: "全年龄", cls: "db-r-g" },
@@ -129,22 +149,148 @@ export function openDanbooruModal({ onAppend, onReplace, onSetStyleArtist, hasAc
   ratingAllBtn.addEventListener("click", () => setRating("all"));
   ratingSafeBtn.addEventListener("click", () => setRating("safe"));
 
+  let hotTags = loadCustomHotTags();
+  let addingHot = false;
   const hotBar = el("div", { class: "db-hot-bar" });
-  hotBar.append(el("span", { class: "db-hot-lbl", text: "快捷:" }));
-  for (const h of HOT_TAGS) {
+  const hotAddForm = el("div", { class: "db-hot-add-form hidden" });
+
+  const hotLabelInput = el("input", {
+    type: "text",
+    class: "db-hot-input",
+    placeholder: "快捷名称（如 芙宁娜，可留空）",
+  });
+  const hotQueryInput = el("input", {
+    type: "text",
+    class: "db-hot-input db-hot-input-q",
+    placeholder: "搜索词 / Tag（如 furina_(genshin_impact) 或中文）",
+  });
+
+  function closeHotAddForm() {
+    addingHot = false;
+    hotAddForm.classList.add("hidden");
+  }
+
+  function submitHotTag() {
+    const q = hotQueryInput.value.trim();
+    if (!q) {
+      toast("请填写要收藏的搜索词或 Tag", "info", 1800);
+      hotQueryInput.focus();
+      return;
+    }
+    const label = hotLabelInput.value.trim() || q;
+    const dupIdx = hotTags.findIndex((x) => x.q.toLowerCase() === q.toLowerCase());
+    if (dupIdx >= 0) {
+      hotTags[dupIdx] = { label, q };
+      toast(`已更新快捷「${label}」`, "success", 1800);
+    } else {
+      hotTags.push({ label, q });
+      toast(`已添加快捷「${label}」`, "success", 1800);
+    }
+    saveCustomHotTags(hotTags);
+    closeHotAddForm();
+    renderHotBar();
+  }
+
+  hotLabelInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitHotTag(); }
+    if (e.key === "Escape") { e.stopPropagation(); closeHotAddForm(); }
+  });
+  hotQueryInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitHotTag(); }
+    if (e.key === "Escape") { e.stopPropagation(); closeHotAddForm(); }
+  });
+
+  const hotSaveBtn = el("button", { type: "button", class: "btn btn-primary btn-sm", text: "✓ 保存", onclick: submitHotTag });
+  const hotCancelBtn = el("button", { type: "button", class: "btn btn-sm btn-ghost", text: "取消", onclick: closeHotAddForm });
+  const hotResetBtn = el("button", {
+    type: "button",
+    class: "btn btn-sm btn-ghost",
+    text: "↺ 恢复默认",
+    title: "还原为初始 6 个默认快捷词",
+    onclick: () => {
+      hotTags = DEFAULT_HOT_TAGS.map((x) => ({ ...x }));
+      saveCustomHotTags(hotTags);
+      closeHotAddForm();
+      renderHotBar();
+      toast("已恢复默认快捷词", "info", 1800);
+    },
+  });
+  hotAddForm.append(
+    el("span", { class: "db-hot-lbl", text: "新增快捷:" }),
+    hotLabelInput,
+    hotQueryInput,
+    hotSaveBtn,
+    hotCancelBtn,
+    hotResetBtn,
+  );
+
+  function renderHotBar() {
+    clear(hotBar);
+    hotBar.append(el("span", { class: "db-hot-lbl", text: "快捷:" }));
+    // 固定首项：今日热门
     hotBar.append(
       el("button", {
         type: "button",
-        class: "db-hot-chip",
-        text: h.label,
+        class: "db-hot-chip" + (lastQuery === "" ? " active" : ""),
+        text: "🔥 今日热门",
         onclick: () => {
-          searchInput.value = h.q;
+          searchInput.value = "";
           acBox.classList.add("hidden");
-          doSearch(h.q, 1);
+          doSearch("", 1);
         },
       })
     );
+    hotTags.forEach((h, idx) => {
+      const chip = el("span", {
+        class: "db-hot-chip db-hot-chip-edit" + (lastQuery.trim().toLowerCase() === h.q.toLowerCase() ? " active" : ""),
+        title: `点击搜索: ${h.q}`,
+      }, [
+        el("button", {
+          type: "button",
+          class: "db-hot-chip-main",
+          text: h.label,
+          onclick: () => {
+            searchInput.value = h.q;
+            acBox.classList.add("hidden");
+            doSearch(h.q, 1);
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "db-hot-chip-del",
+          text: "×",
+          title: `移除「${h.label}」`,
+          onclick: (e) => {
+            e.stopPropagation();
+            hotTags.splice(idx, 1);
+            saveCustomHotTags(hotTags);
+            renderHotBar();
+            toast(`已移除快捷「${h.label}」`, "info", 1600);
+          },
+        }),
+      ]);
+      hotBar.append(chip);
+    });
+    const addBtn = el("button", {
+      type: "button",
+      class: "db-hot-chip db-hot-add-btn" + (addingHot ? " active" : ""),
+      text: "＋ 加快捷",
+      title: "将当前搜索词或自定义关键词添加到快捷栏",
+      onclick: () => {
+        addingHot = !addingHot;
+        hotAddForm.classList.toggle("hidden", !addingHot);
+        if (addingHot) {
+          const cur = searchInput.value.trim();
+          hotQueryInput.value = cur;
+          hotLabelInput.value = "";
+          (cur ? hotLabelInput : hotQueryInput).focus();
+        }
+        renderHotBar();
+      },
+    });
+    hotBar.append(addBtn);
   }
+  renderHotBar();
 
   const searchBar = el("div", { class: "db-search-bar" }, [
     el("div", { class: "db-search-row" }, [
@@ -153,6 +299,7 @@ export function openDanbooruModal({ onAppend, onReplace, onSetStyleArtist, hasAc
       searchBtn,
     ]),
     hotBar,
+    hotAddForm,
   ]);
 
   // ---- Autocomplete logic ----

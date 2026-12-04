@@ -14,10 +14,11 @@ import { get, post, imageUrl, fetchLast, openDir, uploadFiles } from "../api.js"
 import { gallery, imageEditor, roleList, characterRegionPicker } from "../components.js";
 import { openWildcardsModal } from "../wildcardsModal.js";
 
-import {profilePanel} from "../styleProfiles.js?v=20261203z";
-import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261203z";
-import { wireAtWildcards } from "../components/atWildcards.js?v=20261203z";
-import { openDanbooruModal } from "../components/danbooruModal.js?v=20261203z";
+import {profilePanel} from "../styleProfiles.js?v=20261204h";
+import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261204h";
+import { wireAtWildcards } from "../components/atWildcards.js?v=20261204h";
+import { openDanbooruModal } from "../components/danbooruModal.js?v=20261204h";
+import { openPoseWearModal } from "../components/posewearModal.js?v=20261204h";
 let style;
 function attachProfiles(card) {
   style = profilePanel(C, applyModelChange, scheduleEstimate);
@@ -533,6 +534,7 @@ function promptField(title, presetCtl, opts) {
     title ? el("span", { class: "prompt-title", text: title }) : null,
     el("div", { class: "prompt-head-right" }, [
       opts.loadBtn || null,
+      opts.posewearBtn || null,
       opts.danbooruBtn || null,
       wildcardsButton(ta, { title: title || "提示词", text: "Wildcards" }),
       opts.tbBtn || null,
@@ -629,10 +631,35 @@ function buildPositiveField(saved, opts = {}) {
       },
     });
   });
+  const posewearBtn = headActionBtn({
+    icon: "👗",
+    label: "搭配词库",
+    title: "PoseWear 5700+ 动作/服装/表情/场景可视化图库 + 一键盲盒搭配",
+  });
+  posewearBtn.addEventListener("click", () => {
+    openPoseWearModal({
+      onAppend: (tags) => {
+        const cur = (C.positive.get() || "").trim();
+        const addedText = tags.map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+        if (!addedText) return;
+        const merged = cur ? `${cur.replace(/[,，\s]+$/, "")}, ${addedText}` : addedText;
+        C.positive.set(merged);
+        C.positive.input.dispatchEvent(new Event("input", { bubbles: true }));
+        toast(`👗 已追加 ${tags.length} 项 PoseWear 姿势/服装词到正面框 ✅`, "success");
+      },
+      onReplace: (tags) => {
+        const text = tags.map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+        C.positive.set(text);
+        C.positive.input.dispatchEvent(new Event("input", { bubbles: true }));
+        toast(`👗 已写入 ${tags.length} 项 PoseWear 词到正面框 ✅`, "success");
+      },
+    });
+  });
   C.positive = promptField(opts.title ?? "✨ 正面提示词", C.quality, {
     value: saved.positive_prompt ?? "",
     placeholder: "在此输入正面提示词...（输入 @ 可快捷插入 Wildcards 卡片/收藏）",
     loadBtn: loadPosBtn,
+    posewearBtn,
     danbooruBtn,
     tbBtn,
     headExtra: opts.headExtra,
@@ -2346,8 +2373,8 @@ function wireOutputActions() {
   sendPnginfoBtn.addEventListener("click", async () => {
     if (!lastOutputPath) return;
     const path = lastOutputPath;
-    const { showView } = await import("../app.js?v=20261203z");
-    const pnginfoMod = await import("./pnginfo.js?v=20261203z");
+    const { showView } = await import("../app.js?v=20261204h");
+    const pnginfoMod = await import("./pnginfo.js?v=20261204h");
     await showView("pnginfo");
     // openWithImage: 渲染完成后经模块命名空间实时取用 (pnginfoPicker 是 export let, 首渲染才赋值),
     // 并强制切回"读取信息"页签 —— 否则上次停留的反推/抹除页签会一直显示旧图片, 看起来像"发送了以前的图"
