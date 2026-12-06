@@ -7,10 +7,10 @@
 // ============================================================
 import { $$, el, clear, toast, bus, wildcardsButton } from "../ui.js";
 import { post, imageUrl } from "../api.js";
-import { attachTagCapsules, stripMutedTags } from "./tagCapsules.js?v=20261206m";
-import { wireAtWildcards } from "./atWildcards.js?v=20261206m";
-import { openDanbooruModal } from "./danbooruModal.js?v=20261206m";
-import { openPoseWearModal } from "./posewearModal.js?v=20261206m";
+import { attachTagCapsules, stripMutedTags } from "./tagCapsules.js?v=20261206o";
+import { wireAtWildcards } from "./atWildcards.js?v=20261206o";
+import { openDanbooruModal } from "./danbooruModal.js?v=20261206o";
+import { openPoseWearModal } from "./posewearModal.js?v=20261206o";
 
 export { stripMutedTags };
 

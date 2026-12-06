@@ -14,11 +14,12 @@ import { get, post, imageUrl, fetchLast, openDir, uploadFiles } from "../api.js"
 import { gallery, imageEditor, roleList, characterRegionPicker } from "../components.js";
 import { openWildcardsModal } from "../wildcardsModal.js";
 
-import {profilePanel} from "../styleProfiles.js?v=20261206m";
-import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261206m";
-import { wireAtWildcards } from "../components/atWildcards.js?v=20261206m";
-import { openDanbooruModal } from "../components/danbooruModal.js?v=20261206m";
-import { openPoseWearModal } from "../components/posewearModal.js?v=20261206m";
+import {profilePanel} from "../styleProfiles.js?v=20261206o";
+import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261206o";
+import { wireAtWildcards } from "../components/atWildcards.js?v=20261206o";
+import { openDanbooruModal } from "../components/danbooruModal.js?v=20261206o";
+import { openPoseWearModal } from "../components/posewearModal.js?v=20261206o";
+import { mountDesktopAnlas, updateAnlasBadges } from "../anlas.js?v=20261206o";
 let style;
 function attachProfiles(card) {
   style = profilePanel(C, applyModelChange, scheduleEstimate);
@@ -86,15 +87,6 @@ let lastOutputPath = null;
 let selectedOutputPath = null; // 多张结果中当前选中的图片 (再次单击取消)
 let lastGeneratedImages = []; // 最近一次生成的全部图片 (供 wildcards 取最后一张做封面)
 let lastResolvedPositive = null; // 最近一次生成的 { 提交原文, teXt 整理后文本 }; 无需回写时为 null
-
-// 剩余点数/用量下拉徽标状态 (anlas-wrap: 容器, anlas-badge: 按钮, anlas-menu: 下拉面板)
-let anlasWrapEl = null;
-let anlasBadgeEl = null;
-let anlasMenuEl = null;
-let anlasSelected = 0;         // 徽标当前展示的 Token 序号
-let anlasMenuSig = "";         // 已渲染的 Token 列表指纹 (不变则就地更新文本, 不重建 DOM)
-let anlasOutsideBound = false; // 点击外部关闭下拉 (页面级只绑一次)
-let anlasRefreshBtn = null;    // 徽标右侧的「🔄 刷新」按钮 (手动重查剩余点数/用量)
 
 // ---------------- 控件工厂 ----------------
 
@@ -175,7 +167,7 @@ export async function render(container, ctx) {
   updateAiChoiceVisibility();
   bindEvents();
   wireOutputActions();
-  updateAnlasBadge();
+  updateAnlasBadges();
   attachMobileGenDock(container);
 }
 
@@ -2170,38 +2162,26 @@ function buildParamsTab(body, saved) {
 // ---------------- Row2 右: 输出 ----------------
 
 function buildRightPanel() {
-  // 剩余点数/用量: 下拉徽标 (多 Token 时避免标题行文本过长溢出, 点击展开选择查看的 Token)
-  anlasWrapEl = el("div", { class: "anlas-wrap" });
-  anlasBadgeEl = el("button", { class: "badge anlas-badge", id: "anlas-badge", type: "button", title: "剩余点数 / 用量" }, "点数: --");
-  anlasMenuEl = el("div", { class: "anlas-menu" });
+  // 剩余点数/用量: 桌面端下拉徽标 (移动端由顶栏胶囊接管, 共享 ../anlas.js 状态)
+  const anlasWrapEl = el("div", { class: "anlas-wrap" });
+  const anlasBadgeEl = el("button", { class: "badge anlas-badge", id: "anlas-badge", type: "button", title: "剩余点数 / 用量" }, "点数: --");
+  const anlasMenuEl = el("div", { class: "anlas-menu" });
   anlasMenuEl.hidden = true;
   anlasWrapEl.append(anlasBadgeEl, anlasMenuEl);
-  anlasBadgeEl.addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleAnlasMenu();
-  });
-  anlasMenuEl.addEventListener("click", (e) => {
-    const item = e.target.closest(".anlas-item");
-    if (!item) return;
-    anlasSelected = Number(item.dataset.idx) || 0;
-    toggleAnlasMenu(false);
-    updateAnlasBadge();
-  });
-  if (!anlasOutsideBound) {
-    anlasOutsideBound = true;
-    document.addEventListener("click", (e) => {
-      if (anlasWrapEl && !anlasWrapEl.contains(e.target)) toggleAnlasMenu(false);
-    });
-  }
   // 紧挨徽标右侧的「刷新」按钮 (同一行、最右边): 手动重查剩余点数/用量
-  anlasRefreshBtn = el("button", {
+  const anlasRefreshBtn = el("button", {
     class: "btn btn-sm anlas-refresh",
     id: "anlas-refresh",
     type: "button",
     text: "🔄 刷新",
     title: "立即重新查询剩余点数 / 用量 (会真实请求 NovelAI)",
   });
-  anlasRefreshBtn.addEventListener("click", refreshAnlasNow);
+  mountDesktopAnlas({
+    wrap: anlasWrapEl,
+    badge: anlasBadgeEl,
+    menu: anlasMenuEl,
+    refreshBtn: anlasRefreshBtn,
+  });
   const card = el("div", { class: "card output-card", style: "min-height:400px;display:flex;flex-direction:column;" }, [
     el("div", { class: "card-title" }, [
       "🖼️ 输出图片",
@@ -2237,215 +2217,12 @@ function buildRightPanel() {
   return card;
 }
 
-/**
- * 点「刷新」: 让后端真实重查一遍全部 Token, 再重画徽标。
- * 徽标平时只在启动查询完成、生成结束或后端推送 anlas:update 时更新 —— 想立刻看到最新值就点它。
- * 查询期间按钮禁用并显示"刷新中…", 防重复点击 (后端那次查询是同步的, 要走完外部 HTTP)。
- */
-async function refreshAnlasNow() {
-  const btn = anlasRefreshBtn || document.getElementById("anlas-refresh");
-  if (!btn || btn.disabled) return;
-  const label = "🔄 刷新";
-  btn.disabled = true;
-  btn.textContent = "⏳ 刷新中…";
-  try {
-    // 必须打 /api/anlas/refresh: /api/anlas 只回缓存快照, 点多少次都刷不出新值
-    const data = await post("/api/anlas/refresh");
-    await updateAnlasBadge();
-    const list = Array.isArray(data?.tokens) ? data.tokens : [];
-    if (!list.length) {
-      toast("未配置 Token, 无法查询剩余点数 / 用量", "warning");
-    } else if (!list.some((t) => Number(t.anlas) >= 0)) {
-      toast("刷新完成, 但仍未查询到点数 —— 检查设置里的「⚡ 跳过剩余点数/用量计算」或 Token 是否有效", "warning");
-    } else {
-      toast(`剩余点数 / 用量已刷新 (${list.length} 个 Token)`, "success");
-    }
-  } catch (e) {
-    toast("刷新剩余点数失败: " + (e?.message || e), "error");
-  } finally {
-    btn.disabled = false;
-    btn.textContent = label;
-  }
-}
-
-/** 展开/收起剩余点数/用量下拉面板 (force 省略时切换) */
-function toggleAnlasMenu(force) {
-  if (!anlasMenuEl) return;
-  const open = force !== undefined ? force : anlasMenuEl.hidden;
-  anlasMenuEl.hidden = !open;
-  anlasBadgeEl?.classList.toggle("open", open);
-  if (open) updateAnlasBadge();
-}
-
-/** 刷新右上角"剩余点数/用量"下拉徽标 (启动时查询全部 Token, 生成结束与页面加载时更新, 生成后仅本次所用 Token 变化) */
-let anlasRetryTimer = 0;
-let anlasRetryCount = 0;
-/** 绿 / 黄 / 红预警等级: ok (>=50%) / warn (20~49%) / low (<20% 或未激活) */
-function anlasLevel(t) {
-  if (t?.active === false) return "low";
-  const r = Number(t?.remains);
-  if (!Number.isFinite(r) || r < 0) return "";
-  if (r >= 50) return "ok";
-  if (r >= 20) return "warn";
-  return "low";
-}
-
-function anlasEntryText(t) {
-  const a = Number(t.anlas);
-  const r = Number(t.remains);
-  const ok = Number.isFinite(a) && Number.isFinite(r) && a >= 0;
-  const name = t.token || "Token";
-  return ok ? `${name} · 点数 ${a} · 用量 ${r}%` : `${name} · 未查询到`;
-}
-
-/** 下拉行: 订阅状态 emoji (本地 Twemoji 资源 ✅/❌, 跨设备显示一致) */
-function anlasStatusText(t) {
-  if (t.active === true) return "✅";   // 2705.svg
-  if (t.active === false) return "❌";  // 274c.svg
-  return "·";                           // 尚未查询到
-}
-
-/** 友好中文恢复时长 (直接换算官方 timeUntilNextPercent 秒数) */
-function anlasRecoverText(t) {
-  const r = Number(t.remains);
-  if (Number.isFinite(r) && r >= 100) return "已满 100%";
-  const s = Number(t.recover_seconds);
-  if (!Number.isFinite(s) || s < 0) return "恢复时间: --";
-  if (s === 0) return "即将恢复 +1%";
-  const totalMin = Math.max(1, Math.round(s / 60));
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  if (h > 0 && m > 0) return `下次+1%: ${h}小时${m}分`;
-  if (h > 0) return `下次+1%: ${h}小时`;
-  return `下次+1%: ${m}分钟`;
-}
-
-function anlasTooltipText(t, multi) {
-  const a = Number(t.anlas);
-  const r = Number(t.remains);
-  if (!Number.isFinite(a) || a < 0) {
-    return multi ? "点击选择查看的 Token（尚未查询到余额）" : "剩余点数 / 用量（查询中…）";
-  }
-  const est = Number.isFinite(r) && r >= 0 ? Math.max(0, Math.round(r * 17)) : null;
-  const lines = [
-    `订阅状态: ${t.active === true ? "有效" : t.active === false ? "未激活/失效" : "未知"}`,
-    `剩余点数: ${a} Anlas`,
-    `NAI 5 剩余用量: ${r}%（直接同步 NovelAI 接口真实百分比）`,
-    ...(est !== null ? [`粗略参考: 按标准图约 ${est} 张（非官方精确数，随分辨率/步数变化；NAI 4.5 不扣此额度）`] : []),
-    `恢复进度: ${anlasRecoverText(t)}`,
-  ];
-  if (multi) lines.push("点击切换查看其它 Token");
-  return lines.join("\n");
-}
-
-async function updateAnlasBadge() {
-  try {
-    const res = await fetch("/api/anlas");
-    const data = await res.json();
-    const badge = anlasBadgeEl || document.getElementById("anlas-badge");
-    if (!badge) return;
-    const list = Array.isArray(data.tokens) ? data.tokens : [];
-    if (!list.length) {
-      badge.textContent = "点数: --";
-      badge.classList.remove("anlas-ok", "anlas-warn", "anlas-low");
-      badge.title = "未配置 Token, 无法查询剩余点数 / 用量";
-      if (anlasMenuEl) anlasMenuEl.replaceChildren();
-      anlasMenuSig = "";  // 列表清空: 下次有数据时强制重建
-      return;
-    }
-    // 启动查询尚未完成 (全部为 -1 哨兵值): 短暂自动重试; 查询完成后后端也会推送 anlas:update 主动刷新
-    const ready = list.some((t) => Number(t.anlas) >= 0);
-    if (ready) {
-      if (anlasRetryTimer) { clearTimeout(anlasRetryTimer); anlasRetryTimer = 0; }
-      anlasRetryCount = 0;
-    } else if (anlasRetryCount < 10) {
-      anlasRetryCount++;
-      if (!anlasRetryTimer) {
-        anlasRetryTimer = setTimeout(() => { anlasRetryTimer = 0; updateAnlasBadge(); }, 3000);
-      }
-    }
-    // 徽标只显示当前选中的 Token (多 Token 时避免文本溢出, 下拉面板内查看全部)
-    const cur = list.find((t) => (t.index ?? 0) === anlasSelected) || list[0];
-    anlasSelected = cur.index ?? 0;
-    badge.textContent = `${anlasStatusText(cur)} ${anlasEntryText(cur)}`;
-    const lvl = anlasLevel(cur);
-    badge.classList.toggle("anlas-ok", lvl === "ok");
-    badge.classList.toggle("anlas-warn", lvl === "warn");
-    badge.classList.toggle("anlas-low", lvl === "low");
-    badge.title = anlasTooltipText(cur, list.length > 1);
-    if (!anlasMenuEl) return;
-    // 只有 Token 列表本身变了 (数量/打码后的名字) 才重建 DOM; 其余情况就地更新文本,
-    // 避免每次 anlas:update / job:done / 3 秒重试都整段 replaceChildren。
-    const sig = list.map((t) => `${t.index ?? 0}:${t.token || ""}`).join("|");
-    if (sig !== anlasMenuSig || anlasMenuEl.childElementCount === 0) {
-      anlasMenuSig = sig;
-      anlasMenuEl.replaceChildren(
-        ...list.map((t) => {
-          const item = el("div", { class: "anlas-item" }, [
-            el("div", { class: "anlas-item-top" }, [
-              el("span", { class: "anlas-status" }),
-              el("span", { class: "anlas-item-name", text: t.token || "Token" }),
-              el("span", { class: "anlas-item-val" }),
-              el("span", { class: "anlas-item-recover" }),
-            ]),
-            el("div", { class: "anlas-bar" }, [
-              el("div", { class: "anlas-bar-fill" }),
-            ]),
-            el("div", { class: "anlas-item-est" }),
-          ]);
-          item.dataset.idx = String(t.index ?? 0);
-          return item;
-        }),
-        el("div", { class: "anlas-note muted", text: "点数与用量 % 实时同步官方接口 · 张数仅为标准图粗略参考，NAI 4.5 免费尺寸不扣此额度" }),
-      );
-    }
-    const rows = anlasMenuEl.querySelectorAll(".anlas-item");
-    list.forEach((t, i) => {
-      const row = rows[i];
-      if (!row) return;
-      const idx = t.index ?? 0;
-      const active = idx === anlasSelected;
-      if (active !== row.classList.contains("active")) row.classList.toggle("active", active);
-      const status = row.querySelector(".anlas-status");
-      const title = t.active === true ? "订阅有效" : t.active === false ? "订阅无效/未激活" : "尚未查询";
-      const statusText = anlasStatusText(t);
-      if (status.textContent !== statusText) status.textContent = statusText;
-      if (status.title !== title) status.title = title;
-      const r = Number(t.remains);
-      const val = Number.isFinite(Number(t.anlas)) && Number(t.anlas) >= 0
-        ? `点数 ${Number(t.anlas)} · 用量 ${r}%`
-        : "未查询到";
-      const valEl = row.querySelector(".anlas-item-val");
-      if (valEl.textContent !== val) valEl.textContent = val;
-      const rec = anlasRecoverText(t);
-      const recEl = row.querySelector(".anlas-item-recover");
-      if (recEl.textContent !== rec) recEl.textContent = rec;
-      const fill = row.querySelector(".anlas-bar-fill");
-      if (fill) {
-        const pct = Number.isFinite(r) ? Math.max(0, Math.min(100, r)) : 0;
-        const rowLvl = anlasLevel(t);
-        fill.style.width = `${pct}%`;
-        fill.classList.toggle("anlas-ok", rowLvl === "ok");
-        fill.classList.toggle("anlas-warn", rowLvl === "warn");
-        fill.classList.toggle("anlas-low", rowLvl === "low");
-      }
-      const estEl = row.querySelector(".anlas-item-est");
-      if (estEl) {
-        const est = Number.isFinite(r) && r >= 0 ? Math.max(0, Math.round(r * 17)) : null;
-        const estText = est !== null ? `粗略参考：按 NAI 5 标准图约 ${est} 张（非官方精确数，随分辨率/步数变化）` : "";
-        if (estEl.textContent !== estText) estEl.textContent = estText;
-        estEl.style.display = estText ? "" : "none";
-      }
-    });
-  } catch {}
-}
-
 function wireOutputActions() {
   sendPnginfoBtn.addEventListener("click", async () => {
     if (!lastOutputPath) return;
     const path = lastOutputPath;
-    const { showView } = await import("../app.js?v=20261206m");
-    const pnginfoMod = await import("./pnginfo.js?v=20261206m");
+    const { showView } = await import("../app.js?v=20261206o");
+    const pnginfoMod = await import("./pnginfo.js?v=20261206o");
     await showView("pnginfo");
     // openWithImage: 渲染完成后经模块命名空间实时取用 (pnginfoPicker 是 export let, 首渲染才赋值),
     // 并强制切回"读取信息"页签 —— 否则上次停留的反推/抹除页签会一直显示旧图片, 看起来像"发送了以前的图"
@@ -2859,8 +2636,6 @@ function bindEvents() {
   });
   bus.on("job:done", onJobDone);
   bus.on("job:failed", onJobFailed);
-  // 启动查询 / 生成后按 Token 更新点数用量时, 后端会推送 anlas:update 事件, 徽标自动刷新
-  bus.on("anlas:update", updateAnlasBadge);
 }
 
 function syncResolution() {
@@ -3085,7 +2860,7 @@ function onJobDone(ev) {
     infoEl.textContent = "✅ " + ev.message;
     toast(ev.message, "success");
   }
-  updateAnlasBadge();
+  updateAnlasBadges();
 }
 
 /** 设置输出区选中图片与发送按钮的显示状态 (path 为 null 表示取消选择) */

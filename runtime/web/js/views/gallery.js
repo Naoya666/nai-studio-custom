@@ -13,11 +13,11 @@
 // ============================================================
 import { $, el, elSvg, clear, toast, confirmDialog, bus } from "../ui.js";
 import { get, post, imageUrl } from "../api.js";
-import { showView } from "../app.js?v=20261206m";
+import { showView } from "../app.js?v=20261206o";
 import { onViewLeave } from "../viewLifecycle.js";
-import { setGenerateState, sendToImg2img } from "./generate.js?v=20261206m";
-import { openWithImage as pnginfoOpenWithImage } from "./pnginfo.js?v=20261206m";
-import { openSaveStyleFromImageDialog } from "../components/randomArtistsEnhance.js?v=20261206m";
+import { setGenerateState, sendToImg2img } from "./generate.js?v=20261206o";
+import { openWithImage as pnginfoOpenWithImage } from "./pnginfo.js?v=20261206o";
+import { openSaveStyleFromImageDialog } from "../components/randomArtistsEnhance.js?v=20261206o";
 
 let S = null;
 const state = {

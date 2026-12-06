@@ -65,12 +65,7 @@
 /* ------- 侧边栏 ------- */
 .sidebar {
   position: relative;
-  /* 最小宽度 145px: 图标(18px)+间距(9px)+四字标题(56px)+左右 padding + 约一个汉字的右侧留白
-     (再窄会折行)。这是**没有晴天娃娃时**的值 —— 挂件可见时 app.js 会把"刚好容得下挂件"的宽度
-     写成 inline min-width (挂件尺寸固定、不随侧边栏缩放, 所以这条约束只能由侧边栏让出来),
-     挂件隐藏后又收回这里的 145px。
-     默认值 200px: 给右侧的挂件留出空档 —— 挂件贴着右边缘摆, 右界 = 侧边栏右边缘 - CHARM_RIGHT_MARGIN。 */
-  width: var(--sidebar-width, 200px);
+  width: var(--sidebar-width, 190px);
   min-width: 145px;
   max-width: 340px;
   flex-shrink: 0;
@@ -78,192 +73,11 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  /* 底部 padding 与其余三向持平: 收起按钮是 flex 列的最后一项,
-     底边距太小会让它看起来贴死在侧边栏最底缘 (原值 6px 就是这个效果) */
   padding: 14px 14px 12px 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   overflow: hidden; /* 滚动交给 #sidebar-nav, 收起按钮固定在底部不再重叠 */
-}
-
-/* 侧边栏挂件 (晴天娃娃): 挂在 #app 下而不是 .sidebar 里 —— 侧边栏是 overflow: hidden,
-   而挂件顶端要正好落在顶栏 (深色底面) 的下沿, 放里面会被裁掉。
-   left / top / width 由 app.js 量算: top = 顶栏底边; 水平方向贴右 (右缘固定, 宽度 = 固有宽度 CHARM_W,
-   拖侧边栏时不缩不涨)。
-   它同时还是一枚「回到顶部」按钮: 按住时绳子被拉长、挂件下落, 松手回弹并把 #main 滚回顶部。
-   于是 pointer-events 由 none 改成 auto —— 现在只挡住自己那一小块 (导航文字右侧原本的空白)。 */
-.sidebar-charm {
-  position: absolute;
-  z-index: 4; /* 高于侧边栏与顶栏, 低于拖拽柄(5)与收起按钮(6) */
-  pointer-events: auto;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: none; /* 按在挂件上时不要把鼠标/手指动作当成滚动 */
-  filter: drop-shadow(0 2px 5px rgb(0 0 0 / 0.14));
-
-  /* 被拉出来的那一截绳子: 几何与颜色照 web/assets/charm/sidebar-charm.png 实测
-     (量尺 _charm_rope_probe.py: 实心部分在 x 139..154 / 图宽 256, 填充 #946e6c, 两侧略深)。
-     对不上就会看出接缝 —— 改这里务必同步改测试里的 ROPE 常量。
-     用 % 表示宽度: 它跟的是挂件自身的宽度, 所以延长段和图片里的那截绳子永远同宽。 */
-  --charm-pull: 16px;
-  --charm-pull-dur: 0.16s;
-  --charm-rope-left: 54.297%;
-  --charm-rope-w: 6.25%;
-  --charm-rope-img: linear-gradient(90deg, #8d6a67 0%, #85615f 13%, #987371 38%, #946e6c 63%, #977572 81%, #644343 94%);
-}
-/* 绳子的延长段: 顶端固定在挂件顶部 (= 顶栏下沿), 高度 0 时不可见 */
-.sidebar-charm .charm-rope {
-  position: absolute;
-  top: 0;
-  left: var(--charm-rope-left);
-  width: var(--charm-rope-w);
-  height: 0;
-  background: var(--charm-rope-img);
-  transition: height var(--charm-pull-dur) ease-out;
-}
-.sidebar-charm img {
-  position: relative;
-  z-index: 1; /* 压在绳子延长段的末端上 (下面故意多 2px 重叠), 免得缝里透出背景 */
-  display: block;
-  width: 100%;
-  height: auto;
-  user-select: none;
-  transform: translateY(0);
-  transition: transform var(--charm-pull-dur) ease-out;
-}
-.sidebar-charm.pulling { cursor: grabbing; }
-/* 拉住: 绳子加长 + 挂件同步下落。两者过渡时长一致, 所以看不出谁先动 */
-.sidebar-charm.pulling .charm-rope { height: calc(var(--charm-pull) + 2px); }
-.sidebar-charm.pulling img { transform: translateY(var(--charm-pull)); }
-.sidebar-charm:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 8px; }
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-charm .charm-rope, .sidebar-charm img { transition-duration: 0.01s; }
-}
-
-/* 挂件气泡: 单击晴天娃娃时随机说一句丧气话 (文案在 app.js 的 CHARM_BUBBLE_LINES)。
-   position: fixed —— 它挂在 body 下 (不在 #app / .sidebar 里), 所以既不会被那两层的 overflow 裁掉,
-   也不受它们层叠上下文的影响; 位置由 app.js 按挂件的实测矩形算 (见 placeCharmBubble)。
-   pointer-events: none: 它悬在挂件右侧那片区域上, 不许挡住底下任何东西的点击。 */
-.charm-bubble {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 2147483500; /* 与 toast 同档: 高于所有面板/弹窗 */
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel-solid) 96%, var(--border));
-  color: var(--text);
-  font-size: 12.5px;
-  line-height: 1.6;
-  white-space: nowrap; /* 文案都很短, 掐成一行才像"一口气嘟囔出来" */
-  pointer-events: none;
-  box-shadow: var(--shadow-lg);
-  animation: charm-bubble-in 0.18s ease;
-}
-/* 指向挂件的小尖角 (默认在左边, 因为气泡默认摆在挂件右侧) */
-.charm-bubble::before {
-  content: "";
-  position: absolute;
-  top: 14px;
-  left: -5px;
-  width: 8px;
-  height: 8px;
-  background: inherit;
-  border-left: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  transform: rotate(45deg);
-}
-/* 右边放不下 -> app.js 给气泡加 .left 翻到挂件左侧, 尖角跟着换到右边 */
-.charm-bubble.left::before {
-  left: auto;
-  right: -5px;
-  border-left: 0;
-  border-bottom: 0;
-  border-right: 1px solid var(--border);
-  border-top: 1px solid var(--border);
-}
-@keyframes charm-bubble-in {
-  from { opacity: 0; transform: translateX(-6px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-/* 彩蛋遮罩: 连点挂件 4 次 -> 整个窗口闪几下 -> 用一张图盖满整个窗口, 4 秒后恢复 (见 app.js 的
-   playCharmEgg)。同样是"挂在 body 下的 fixed", 所以 inset: 0 才真的等于"整个项目窗口"。
-   z-index 比 toast(2147483000) 还高: 彩蛋期间它要盖住一切。 */
-.charm-egg {
-  position: fixed;
-  inset: 0;
-  z-index: 2147483600;
-  background: #030000;
-  /* 暗红呼吸光晕: 比纯黑更像"有什么东西在底下亮着" */
-  background-image: radial-gradient(circle at 50% 50%, #1f0000 0%, #000000 70%);
-  overflow: hidden;
-  /* 宋体 / 楷体天生带冷峻诡异感; 只作用在这层, 不会漏到下面的应用界面 */
-  font-family: "SimSun", "STKaiti", "KaiTi", "Songti SC", serif;
-  opacity: 0;
-  transition: opacity 0.4s ease; /* 收尾淡出, 时长与 app.js 的 CHARM_FADE_MS 一致 */
-  pointer-events: none;
-  user-select: none;
-}
-/* 彩蛋期间可点: 点一下整屏血字立刻重洗一遍 (见 app.js 里挂的 click) */
-.charm-egg.on { opacity: 1; pointer-events: auto; }
-
-/* 血色脉冲覆盖层: 整块慢慢呼吸, 让画面"活"着。放在自己的伪元素上, 免得跟遮罩本身的
-   opacity 过渡抢同一个属性。 */
-.charm-egg::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: rgba(255, 0, 0, 0.05);
-  animation: charm-egg-pulse 2s infinite alternate;
-  pointer-events: none;
-  z-index: 9999;
-}
-@keyframes charm-egg-pulse {
-  0% { opacity: 0.1; }
-  100% { opacity: 0.4; }
-}
-
-/* 血字挂在 .charm-egg-words 这一层里, 但**每一段各有各的命**: 忽闪、抽搐、到点自己灭掉
-   (曲线全在 app.js 的 animateCharmEggWord 里逐条现掷)。
-   mix-blend-mode: screen 加在每段字上, 所以重叠处会互相加亮, 像血迹叠在一起;
-   这跟"整层淡入淡出"是两回事 —— 现在没有整层过渡了, 那样太整齐, 不像闹鬼像转场。 */
-.charm-egg-words {
-  position: absolute;
-  inset: 0;
-  filter: contrast(1.2) saturate(1.5); /* 全局微弱的血色滤镜 */
-}
-.charm-egg-word {
-  position: absolute;
-  white-space: nowrap;
-  transform-origin: center center;
-  pointer-events: none;
-  /* 核心恐怖效果: 多层血色发光 + 阴影 */
-  text-shadow:
-    0 0 2px #ff0000,
-    0 0 10px #8b0000,
-    0 0 20px #000000,
-    2px 2px 5px #000000;
-  /* 重叠处更红更亮, 像干涸的血迹 */
-  mix-blend-mode: screen;
-}
-/* 闪烁: 亮 3 个灭段后停在亮 = "闪 3 下"。steps(1, end) 让 opacity 硬切 —— 那才叫"闪",
-   用渐变会变成淡入淡出。每个关键帧只写一个百分比: 分组写法 (如 "24%, 36% { opacity: 0 }") 在
-   steps 下取的是段首值, 容易把灭段数算错。
-   总时长 1.2s / 3 个灭段 ≈ 2.9Hz, 卡在"每秒不超过 3 次闪光"的无障碍建议之内; 改这里
-   必须同步改 app.js 的 CHARM_FLASH_MS。 */
-.charm-egg.flash { animation: charm-egg-blink 1.2s steps(1, end) 1 both; }
-@keyframes charm-egg-blink {
-  0% { opacity: 1; }
-  14% { opacity: 0; }
-  28% { opacity: 1; }
-  42% { opacity: 0; }
-  56% { opacity: 1; }
-  70% { opacity: 0; }
-  84% { opacity: 1; }
-  100% { opacity: 1; }
 }
 
 .sidebar-resizer {
@@ -1527,7 +1341,25 @@ table.store-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   white-space: nowrap;
 }
 .prompt-corner-label .pc-ico, .prompt-corner-label .pc-txt { flex: 0 0 auto; }
-select.corner-select { min-height: 0; height: 26px; }
+select.corner-select {
+  min-height: 26px;
+  height: auto;
+  padding: 2px 24px 2px 4px;
+  line-height: 1.3;
+  background-color: transparent;
+  background-position: right 6px center;
+  border: none;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+  box-shadow: none;
+}
+select.corner-select:hover,
+select.corner-select:focus {
+  background-color: transparent;
+  box-shadow: none;
+}
 .prompt-corner .fs-wrap { width: auto; max-width: 170px; }
 .prompt-corner .fs-control {
   min-height: 24px;
@@ -3162,60 +2994,11 @@ body.has-custom-bg input[type="range"]::-moz-range-track {
 .wc-type-item { padding: 7px 10px; font-size: 13.5px; border-radius: 7px; cursor: pointer; color: var(--text); }
 .wc-type-item:hover { background: var(--hover); color: var(--primary); }
 
-/* ------- 赞助一下 ------- */
-.sponsor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; }
-.sponsor-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 18px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--panel-solid);
-  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
-}
-.sponsor-item:hover {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent), var(--shadow);
-  transform: translateY(-3px);
-}
-.sponsor-qr {
-  width: 180px;
-  height: 180px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #fff;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-.sponsor-qr img { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
-.sponsor-label { font-size: 14px; font-weight: 600; color: var(--text); }
-
 /* ------- 背景弹层: 壁纸源分段选择 ------- */
 .bg-api-src { display: flex; gap: 0; background: var(--panel-solid); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px; }
 .bg-api-src .opt-item { flex: 1; justify-content: center; text-align: center; border: none; background: transparent; border-radius: 7px; padding: 6px 4px; font-size: 12.5px; }
 .bg-api-src .opt-item:hover { border-color: transparent; background: var(--hover); }
 .bg-api-src .opt-item.selected { border-color: transparent; background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
-
-/* ------- 赞助/鸣谢 PPT 式翻页 ------- */
-.sponsor-pager { display: flex; flex-direction: column; gap: 12px; }
-.pager-viewport { position: relative; height: 620px; border-radius: var(--radius); overflow: hidden; }
-.pager-card { margin: 0 !important; height: 100%; overflow-y: auto; }
-.pager-page { position: absolute; inset: 0; display: none; }
-.pager-page.active { display: block; }
-.pager-page.slide-in-up { animation: pager-in-up 0.32s ease both; }
-.pager-page.slide-in-down { animation: pager-in-down 0.32s ease both; }
-@keyframes pager-in-up { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
-@keyframes pager-in-down { from { opacity: 0; transform: translateY(-26px); } to { opacity: 1; transform: none; } }
-.pager-nav { display: flex; align-items: center; justify-content: center; gap: 12px; }
-.pager-nav .btn { min-width: 96px; }
-.pager-nav .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.pager-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); transition: all 0.2s ease; }
-.pager-dot.active { background: var(--primary); transform: scale(1.25); }
-.pager-indicator { font-size: 12.5px; color: var(--text); opacity: 0.75; min-width: 34px; text-align: center; }
 
 /* ------- 鸣谢项目卡片 ------- */
 .ack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
@@ -3451,40 +3234,18 @@ body.has-custom-bg input[type="range"]::-moz-range-track {
 
 .ack-title { font-size: 13px; font-weight: 700; color: var(--text-2); margin: 0 0 8px; }
 
-/* ------- 赞助页: 翻页区域与内容铺满可用空间 ------- */
-.pager-viewport { height: calc(100vh - 300px); min-height: 400px; }
-.pager-card { height: 100%; display: flex; flex-direction: column; }
-.pager-card > .card-title, .pager-card > p { flex-shrink: 0; }
-
-/* 页3: 收款码卡片纵向撑满, 二维码尽量大 */
-.pager-card .sponsor-grid { flex: 1; min-height: 0; margin-top: 10px; gap: 24px; }
-.pager-card .sponsor-item { justify-content: center; gap: 14px; padding: 20px 16px; }
-.pager-card .sponsor-qr { flex: 1; min-height: 0; width: auto; max-width: 100%; margin: 0 auto; aspect-ratio: 1; }
-.pager-card .sponsor-label { font-size: 15px; }
-
-/* 页1: 两组卡片统一行高 (大小一致), 整体在页面内垂直居中 */
-.ack-body { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+/* ------- 开源鸣谢页 ------- */
+.ack-body { display: flex; flex-direction: column; }
 .ack-group { display: flex; flex-direction: column; }
-/* 两组顺次排布, 小标题只与上一组卡片留固定间距, 消除居中导致的小标题上方大片空白 */
 .ack-body > .ack-group + .ack-group { margin-top: 22px; }
 .ack-group .ack-title { flex-shrink: 0; margin: 0 0 10px; }
 .ack-group .ack-grid {
-  grid-auto-rows: 132px; gap: 14px;
+  grid-auto-rows: 112px; gap: 14px;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
 }
 .ack-item { justify-content: center; gap: 7px; padding: 14px 18px; }
 .ack-name { font-size: 14px; }
 .ack-desc { font-size: 12.5px; }
-
-/* 页2: 加好友交流 — 二维码与按钮纵向排列居中 */
-.join-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
-.join-grid .sponsor-item { padding: 18px 22px; gap: 12px; }
-.join-grid .sponsor-qr { width: 220px; height: 220px; }
-.join-grid .sponsor-label { font-size: 15px; }
-.sponsor-qr-link { display: block; text-decoration: none; }
-/* 悬停效果由内部 .sponsor-item 自身的上浮负责, 外层链接不再叠加位移, 避免双重弹跳 */
-.sponsor-qr-link:hover .sponsor-item { border-color: var(--primary); }
-.join-btn { font-size: 15px; padding: 10px 34px; }
 
 /* 配置设置: 共享链接外网链接 */
 .share-link-field { grid-column: 1 / -1; }

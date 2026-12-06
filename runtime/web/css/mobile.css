@@ -11,6 +11,7 @@
 .mobile-only { display: none !important; }
 .mobile-backdrop { display: none; }
 .mobile-more-menu { display: none; }
+.mobile-anlas-menu { display: none; }
 .mobile-gen-dock { display: none; }
 .tc-touch-op, .p-op-touch, .wc-type-ren { display: none; }
 
@@ -105,7 +106,6 @@ body.modal-scroll-lock { overflow: hidden !important; }
 @media (max-width: 768px) {
   .mobile-only { display: inline-flex !important; }
   .desktop-tool { display: none !important; }
-  .sidebar-charm, .charm-bubble { display: none !important; }
   .ambient-blob { opacity: 0.2; filter: blur(42px); }
 
   /* 全局外壳: 吃满 100dvh, 取消多余外边距 */
@@ -172,6 +172,83 @@ body.modal-scroll-lock { overflow: hidden !important; }
     background: color-mix(in srgb, var(--warning) 24%, var(--panel-solid));
     border-color: var(--warning);
     animation: pulse 1.4s infinite;
+  }
+  .mobile-anlas-pill {
+    padding: 0 9px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .mobile-anlas-pill img.twemoji { width: 13px; height: 13px; vertical-align: -2px; }
+  .mobile-anlas-pill.open { filter: brightness(1.12); }
+  .mobile-anlas-pill.anlas-ok {
+    background: color-mix(in srgb, var(--success) 16%, var(--panel-solid));
+    border-color: color-mix(in srgb, var(--success) 45%, transparent);
+    color: color-mix(in srgb, var(--success) 84%, var(--text));
+  }
+  .mobile-anlas-pill.anlas-warn {
+    background: color-mix(in srgb, var(--warning) 18%, var(--panel-solid));
+    border-color: color-mix(in srgb, var(--warning) 48%, transparent);
+    color: color-mix(in srgb, var(--warning) 86%, var(--text));
+  }
+  .mobile-anlas-pill.anlas-low {
+    background: color-mix(in srgb, var(--danger) 18%, var(--panel-solid));
+    border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+    color: var(--danger);
+  }
+
+  /* 移动端顶栏额度预览面板 */
+  .mobile-anlas-menu {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    top: calc(54px + env(safe-area-inset-top, 0px));
+    min-width: 0;
+    max-width: none;
+    max-height: 66dvh;
+    z-index: 1250;
+    padding: 8px;
+    gap: 6px;
+    box-shadow: var(--shadow-lg);
+    animation: pop-in 0.16s ease;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mobile-anlas-menu[hidden] { display: none !important; }
+  .mobile-anlas-menu .anlas-menu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px 6px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .mobile-anlas-menu .anlas-menu-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .mobile-anlas-menu .anlas-menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .mobile-anlas-menu .anlas-item {
+    white-space: normal;
+    padding: 8px 10px;
+  }
+  .mobile-anlas-menu .anlas-item-top {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .mobile-anlas-menu .anlas-empty {
+    font-size: 12.5px;
+    padding: 12px 8px;
+    text-align: center;
   }
 
   /* 顶栏「更多」下拉菜单 */
@@ -408,18 +485,10 @@ body.modal-scroll-lock { overflow: hidden !important; }
   .file-pick-row { flex-wrap: wrap; gap: 6px; }
   .file-chip { min-width: 0; max-width: 100%; }
 
-  /* Anlas 下拉菜单防左侧裁切 */
-  .anlas-wrap { max-width: 100%; }
-  .anlas-wrap .anlas-badge { max-width: 220px; }
-  .anlas-menu {
-    position: fixed;
-    left: 10px;
-    right: 10px;
-    top: calc(58px + env(safe-area-inset-top, 0px));
-    min-width: 0;
-    max-width: none;
-    max-height: 60dvh;
-    z-index: 1250;
+  /* 移动端由顶栏胶囊承载额度预览, 隐藏输出卡片内重复的旧徽标与刷新按钮 */
+  .output-card .anlas-wrap,
+  .output-card .anlas-refresh {
+    display: none !important;
   }
 
   /* -------- 生图页 -------- */
@@ -721,24 +790,12 @@ body.modal-scroll-lock { overflow: hidden !important; }
     flex-wrap: wrap;
   }
 
-  /* -------- 支持鸣谢页 -------- */
-  .pager-viewport {
-    height: auto !important;
-    min-height: 0 !important;
-    overflow: visible !important;
-  }
-  .pager-card {
-    position: static !important;
-    height: auto !important;
-    overflow: visible !important;
-  }
+  /* -------- 开源鸣谢页 -------- */
   .ack-body { justify-content: flex-start !important; }
   .ack-group .ack-grid {
     grid-auto-rows: auto;
     grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
   }
-  .join-grid .sponsor-qr { width: 180px; height: 180px; }
-  .pager-nav .btn { min-width: 72px; padding: 6px 10px; }
 
   /* -------- 法术解析 -------- */
   .json-toolbar { flex-wrap: wrap; gap: 6px; }
@@ -750,6 +807,13 @@ body.modal-scroll-lock { overflow: hidden !important; }
    2. 小屏手机精细收敛 (<= 480px)
    ============================================================ */
 @media (max-width: 480px) {
+  .topbar { padding: 7px 8px; gap: 6px; }
+  .topbar-left { gap: 6px; }
+  .topbar-left .app-logo { display: none !important; }
+  .topbar-right { gap: 4px; }
+  .topbar .icon-btn { width: 34px; height: 34px; }
+  .mobile-top-pill { height: 32px; padding: 0 8px; font-size: 12.5px; }
+  .mobile-anlas-pill { padding: 0 7px; font-size: 12px; }
   .grid-3, .grid-4, .spell-grid, .vibe-item {
     grid-template-columns: 1fr !important;
   }
@@ -790,6 +854,20 @@ body.modal-scroll-lock { overflow: hidden !important; }
   select,
   textarea {
     font-size: 16px;
+  }
+  select.corner-select {
+    min-height: 28px;
+    height: auto;
+    padding: 2px 24px 2px 4px;
+    line-height: 1.25;
+  }
+  .browse-head select {
+    height: auto;
+    min-height: 32px;
+    padding: 4px 28px 4px 8px;
+    line-height: 1.3;
+    width: auto;
+    min-width: 118px;
   }
 
   /* 扩大常用控件热区 */

@@ -16,7 +16,7 @@ import { $, $$, el, clear, toast, bus, wireAutocomplete, isCoarsePointer, lockBo
 import { post } from "./api.js";
 import { renderPanel, cardSelection, cardDrag, promptSelection, vibeSelection, activeLib } from "./views/wildcards.js";
 import { builtinPromptGroups } from "./data/builtinPrompts.js";
-import { appState } from "./app.js?v=20261206m";
+import { appState } from "./app.js?v=20261206o";
 
 let modalOpen = false;
 

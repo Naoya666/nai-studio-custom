@@ -34,6 +34,8 @@ test("index.html declares mobile shell hooks and viewport-fit=cover", () => {
   for (const id of [
     "mobile-nav-toggle",
     "mobile-view-title",
+    "mobile-anlas-toggle",
+    "mobile-anlas-menu",
     "mobile-queue-toggle",
     "mobile-log-toggle",
     "mobile-more-toggle",
@@ -44,6 +46,15 @@ test("index.html declares mobile shell hooks and viewport-fit=cover", () => {
   ]) {
     assert.ok(html.includes(`id="${id}"`), `Missing #${id} in index.html`);
   }
+  for (const removedId of ["charm-toggle", "sidebar-charm", "charm-bubble", "charm-egg"]) {
+    assert.ok(!html.includes(`id="${removedId}"`), `Unexpected #${removedId} in index.html`);
+  }
+});
+
+test("sponsor view keeps acknowledgments only without pager or donation pages", () => {
+  const src = fs.readFileSync(path.join(WEB_DIR, "js/views/sponsor.js"), "utf8");
+  assert.match(src, /开源鸣谢/);
+  assert.doesNotMatch(src, /pager-viewport|pager-nav|sponsor-qr|qq_friend|wechat\.png|alipay\.png/);
 });
 
 test("mobile.css has balanced braces and required responsive breakpoints", () => {
