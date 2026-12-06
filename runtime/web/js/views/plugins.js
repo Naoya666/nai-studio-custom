@@ -5,7 +5,7 @@ import { $, $$, el, clear, toast, bus, makeField, closeToastNode } from "../ui.j
 import { get, post, imageUrl, openDir, waitBackendBack } from "../api.js";
 import { gallery } from "../components.js";
 import { drawBetaChart } from "../dist_chart.js";
-import { attachRaCountControl, attachRaStatusBar, updateRaPreviewTools, enhanceRaPromptFields, stripMutedTags } from "../components/randomArtistsEnhance.js?v=20261204h";
+import { attachRaCountControl, attachRaStatusBar, updateRaPreviewTools, enhanceRaPromptFields, stripMutedTags } from "../components/randomArtistsEnhance.js?v=20261206m";
 
 let S = null;
 
@@ -361,15 +361,15 @@ export async function render(container, ctx) {
 
   container.append(
     el("div", { class: "card" }, [
-      el("div", { class: "card-title", style: "display:flex;align-items:center;justify-content:space-between;gap:10px;" }, [
+      el("div", { class: "card-title", style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;" }, [
         el("span", { text: "🧩 插件管理" }),
-        el("div", { style: "display:flex;gap:8px;" }, [
+        el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;" }, [
           checkBtn,
           el("button", { id: "store-apply-btn", class: "btn btn-sm btn-primary", text: "🔄 应用更改", onclick: () => applyChanges(outBox) }),
         ]),
       ]),
       outBox,
-      table,
+      el("div", { class: "table-scroll" }, [table]),
     ])
   );
   renderRows();

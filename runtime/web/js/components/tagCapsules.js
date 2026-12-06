@@ -8,9 +8,9 @@
 //   - 调权默认输出 NAI V4/V4.5/V5 标准权重语法 1.2::tag:: (兼容解析 {tag} / [tag] / (tag:1.2))
 //   - 原位屏蔽以注释保存在输入框原位, 提交生成时通过 stripMutedTags() 自动剔除
 // ============================================================
-import { el, clear, toast, wireAutocomplete } from "../ui.js";
+import { el, clear, toast, wireAutocomplete, isCoarsePointer } from "../ui.js";
 import { post } from "../api.js";
-import { tidyCleanDedupe, tidyNormalizeWeights, tidyArtistsOnly, tidyStripStyle } from "./promptTidy.js?v=20261204h";
+import { tidyCleanDedupe, tidyNormalizeWeights, tidyArtistsOnly, tidyStripStyle } from "./promptTidy.js?v=20261206m";
 
 const CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
 const BREAK_TOKEN = "\n";
@@ -498,13 +498,40 @@ export function attachTagCapsules(ta, opts = {}) {
     text: "🙈",
     title: "原位屏蔽/恢复（保留位置，生图跳过）",
   });
+  const fBtnLeft = el("button", {
+    type: "button",
+    class: "tc-op tc-touch-op",
+    text: "◀",
+    title: "向左移动一位",
+  });
+  const fBtnRight = el("button", {
+    type: "button",
+    class: "tc-op tc-touch-op",
+    text: "▶",
+    title: "向右移动一位",
+  });
+  const fBtnEdit = el("button", {
+    type: "button",
+    class: "tc-op tc-touch-op",
+    text: "✎",
+    title: "编辑此标签",
+  });
   const fBtnDel = el("button", {
     type: "button",
     class: "tc-op tc-op-del",
     text: "×",
     title: "删除此标签",
   });
-  const floatOps = el("div", { class: "tc-float-ops hidden" }, [fBtnMinus, fBtnPlus, fBtnMute, fBtnDel]);
+  const floatOps = el("div", { class: "tc-float-ops hidden" }, [fBtnLeft, fBtnRight, fBtnMinus, fBtnPlus, fBtnEdit, fBtnMute, fBtnDel]);
+
+  function moveTagBy(idx, delta) {
+    const tokens = splitPromptTags(ta.value);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= tokens.length) return;
+    const [moved] = tokens.splice(idx, 1);
+    tokens.splice(target, 0, moved);
+    commitTokens(tokens, target);
+  }
 
   function hideFloatOps() {
     clearTimeout(hideOpsTimer);
@@ -548,6 +575,23 @@ export function attachTagCapsules(ta, opts = {}) {
   floatOps.addEventListener("mouseleave", scheduleHideFloatOps);
   floatOps.addEventListener("dblclick", (e) => e.stopPropagation());
 
+  fBtnLeft.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const idx = hoverIdx;
+    if (idx >= 0) moveTagBy(idx, -1);
+  });
+  fBtnRight.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const idx = hoverIdx;
+    if (idx >= 0) moveTagBy(idx, +1);
+  });
+  fBtnEdit.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const idx = hoverIdx;
+    const chipEl = list.querySelector(`.tc-chip[data-idx="${idx}"]`);
+    hideFloatOps();
+    if (chipEl && idx >= 0) startInlineEdit(chipEl, idx);
+  });
   fBtnMinus.addEventListener("click", (e) => {
     e.stopPropagation();
     const idx = hoverIdx;
@@ -568,6 +612,13 @@ export function attachTagCapsules(ta, opts = {}) {
     const idx = hoverIdx;
     hideFloatOps();
     if (idx >= 0) removeAt(idx);
+  });
+
+  // 触控模式下点到胶囊和悬浮条之外时收起悬浮条
+  document.addEventListener("pointerdown", (e) => {
+    if (floatOps.classList.contains("hidden")) return;
+    if (e.target instanceof Element && (floatOps.contains(e.target) || e.target.closest(".tc-chip"))) return;
+    hideFloatOps();
   });
 
   list.addEventListener("scroll", hideFloatOps, { passive: true });
@@ -801,7 +852,10 @@ export function attachTagCapsules(ta, opts = {}) {
       if (e.key === "Enter" && (tok.kind !== "prose" || e.ctrlKey)) { e.preventDefault(); finish(true); }
       else if (e.key === "Escape") { e.preventDefault(); finish(false); }
     });
-    input.addEventListener("blur", () => setTimeout(() => finish(true), 120));
+    input.addEventListener("blur", () => setTimeout(() => {
+      if (input.dataset.suggestPicking === "1") return;
+      finish(true);
+    }, 150));
     input.focus();
     input.select();
   }
@@ -830,7 +884,10 @@ export function attachTagCapsules(ta, opts = {}) {
       if (e.key === "Enter") { e.preventDefault(); finish(true); }
       else if (e.key === "Escape") { e.preventDefault(); finish(false); }
     });
-    input.addEventListener("blur", () => setTimeout(() => finish(true), 120));
+    input.addEventListener("blur", () => setTimeout(() => {
+      if (input.dataset.suggestPicking === "1") return;
+      finish(true);
+    }, 150));
     addEl.replaceWith(inputChip);
     input.focus();
   }
@@ -980,8 +1037,8 @@ export function attachTagCapsules(ta, opts = {}) {
 
     chip.append(topRow, zhLine);
 
-    chip.addEventListener("mouseenter", () => showFloatOpsFor(chip, idx, p, isProse));
-    chip.addEventListener("mouseleave", scheduleHideFloatOps);
+    chip.addEventListener("mouseenter", () => { if (!isCoarsePointer()) showFloatOpsFor(chip, idx, p, isProse); });
+    chip.addEventListener("mouseleave", () => { if (!isCoarsePointer()) scheduleHideFloatOps(); });
 
     chip.addEventListener("click", (e) => {
       if (e.target instanceof Element && e.target.closest(".tc-input")) return;
@@ -991,6 +1048,13 @@ export function attachTagCapsules(ta, opts = {}) {
       } else if (mode === "delete") {
         e.preventDefault();
         removeAt(idx);
+      } else if (isCoarsePointer() && mode === "weight") {
+        // 触控设备单击打开/关闭浮动操作条 (替代悬停 + 双击 + 拖拽)
+        if (hoverIdx === idx && !floatOps.classList.contains("hidden")) {
+          hideFloatOps();
+        } else {
+          showFloatOpsFor(chip, idx, p, isProse);
+        }
       }
     });
 

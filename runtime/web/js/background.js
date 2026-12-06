@@ -321,7 +321,13 @@ function getPopover() {
       toast("背景上传失败: " + e.message, "error");
     }
   }
+  const isLocalHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   singleBtn.addEventListener("click", async () => {
+    // 远程或移动端直接唤起浏览器文件/相册选择器上传背景
+    if (!isLocalHost) {
+      singleFile.click();
+      return;
+    }
     try {
       const { pickFile } = await import("./api.js");
       const path = await pickFile();

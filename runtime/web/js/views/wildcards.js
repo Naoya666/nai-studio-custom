@@ -11,7 +11,7 @@
 // ============================================================
 import { $, $$, el, clear, toast, confirmDialog, inputDialog, wireAutocomplete, wildcardsButton } from "../ui.js";
 import { get, post, del, imageUrl } from "../api.js";
-import { getCurrentOutputImage } from "./generate.js?v=20261204h";
+import { getCurrentOutputImage } from "./generate.js?v=20261206m";
 import { builtinPromptGroups, LEGACY_CATEGORY_NAMES } from "../data/builtinPrompts.js";
 
 let S = null;
@@ -385,7 +385,7 @@ export async function renderPanel(container, ctx, opts = {}) {
     const rowBtn = (text, onclick, danger = false) =>
       el("button", { class: "btn btn-sm" + (danger ? " btn-danger" : ""), text, onclick });
 
-    const box = el("div", { class: "card dialog-solid", style: "width:400px;animation:pop-in 0.2s ease;" }, [
+    const box = el("div", { class: "card dialog-solid", style: "width:min(400px, calc(100vw - 24px));max-height:90dvh;overflow-y:auto;animation:pop-in 0.2s ease;" }, [
       el("div", { class: "card-title", text: "🎭 " + item.name }),
       el("div", { class: "wc-vibe-detail" }, [
         el("div", { class: "muted", text: "已有编码模型: " + vibeModelLabel(item.models) }),
@@ -517,8 +517,7 @@ export async function renderPanel(container, ctx, opts = {}) {
         vibeType = t;
         renderVibes();
       });
-      btn.addEventListener("dblclick", async (e) => {
-        e.preventDefault();
+      const renameVibeCat = async () => {
         const name = await inputDialog("重命名分类", t);
         if (!name || name === t) return;
         try {
@@ -528,7 +527,17 @@ export async function renderPanel(container, ctx, opts = {}) {
           vibeType = name;
           renderVibes();
         } catch (err) { toast(err.message, "error"); }
+      };
+      btn.addEventListener("dblclick", async (e) => {
+        e.preventDefault();
+        await renameVibeCat();
       });
+      // 触控端可见的重命名小按钮 (替代难以触发的 dblclick)
+      const renEl = el("span", {
+        class: "wc-type-ren", text: "✎", title: "重命名分类「" + t + "」",
+        onclick: async (e) => { e.stopPropagation(); await renameVibeCat(); },
+      });
+      btn.append(renEl);
       // 删除分类 (默认分类也能删): 分类连同其中的 Vibe 一起移入系统回收站 (与卡片库一致)
       const delEl = el("span", {
         class: "wc-type-del", text: "✕", title: "删除分类「" + t + "」(其中的 Vibe 会一起移入回收站)",
@@ -641,7 +650,7 @@ export async function renderPanel(container, ctx, opts = {}) {
     vibesFileInput.onchange = () => { close(); uploadVibeFiles(); };
     vibesImageInput.onchange = () => { close(); uploadVibeImages(); };
 
-    const box = el("div", { class: "card dialog-solid", style: "width:400px;animation:pop-in 0.2s ease;" }, [
+    const box = el("div", { class: "card dialog-solid", style: "width:min(400px, calc(100vw - 24px));max-height:90dvh;overflow-y:auto;animation:pop-in 0.2s ease;" }, [
       el("div", { class: "card-title", text: "🎭 导入 Vibe" }),
       el("div", { class: "wc-vibe-import" }, [
         el("div", { class: "wc-vibe-import-line", text: "📄 .naiv4vibe / .naiv4vibebundle —— 直接读编码, 不花点数" }),
@@ -1431,6 +1440,9 @@ export async function renderPanel(container, ctx, opts = {}) {
     editCard.classList.remove("hidden");
     layout.classList.remove("single");
     clear(editCard);
+    if (window.matchMedia?.("(max-width: 1100px)").matches) {
+      requestAnimationFrame(() => editCard.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
     const isSpecial = name === "随机" || name === "顺序";
     const nameInput = el("input", { type: "text", value: name, readonly: isSpecial });
     const tagsInput = el("textarea", { rows: 4, placeholder: "提示词内容" });
@@ -1581,6 +1593,9 @@ export async function renderPanel(container, ctx, opts = {}) {
     editCard.classList.remove("hidden");
     layout.classList.remove("single");
     clear(editCard);
+    if (window.matchMedia?.("(max-width: 1100px)").matches) {
+      requestAnimationFrame(() => editCard.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
     // 分类留空: 让用户自己选/填 (留空保存时落 "默认" 分类, 见 savePromptLib)
     plCatInput.value = "";
     plZhInput.value = "";
@@ -1635,6 +1650,9 @@ export async function renderPanel(container, ctx, opts = {}) {
     editCard.classList.remove("hidden");
     layout.classList.remove("single");
     clear(editCard);
+    if (window.matchMedia?.("(max-width: 1100px)").matches) {
+      requestAnimationFrame(() => editCard.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
     const typeInput = el("input", { type: "text", placeholder: "从下拉选择已有分类, 或输入新分类" });
     const typeWrap = el("div", { class: "wc-type-wrap" }, [typeInput, el("button", {
       class: "wc-type-caret",

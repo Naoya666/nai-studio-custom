@@ -1,0 +1,16 @@
+{
+  "name": "Auto-NovelAI-Refactor",
+  "short_name": "NAI Studio",
+  "description": "Auto-NovelAI-Refactor WebUI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0c10",
+  "theme_color": "#ec4899",
+  "icons": [
+    {
+      "src": "/assets/logo.ico",
+      "sizes": "any",
+      "type": "image/x-icon"
+    }
+  ]
+}

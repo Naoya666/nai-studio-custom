@@ -29,7 +29,7 @@ export async function render(container, ctx) {
   const dir1Btn = folderPickButton(dir1, { text: "📁", title: "选择目录1" });
   const dir2Btn = folderPickButton(dir2, { text: "📁", title: "选择目录2" });
   inCard.append(
-    el("div", { style: "display:flex;gap:8px;margin-bottom:10px;" }, [pathInput, pathBtn, loadBtn]),
+    el("div", { style: "display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;" }, [pathInput, pathBtn, loadBtn]),
     el("div", { class: "grid grid-2" }, [
       el("div", { class: "field" }, [el("label", { text: "目录1" }), el("div", { style: "display:flex;gap:8px;" }, [dir1, dir1Btn])]),
       el("div", { class: "field" }, [el("label", { text: "目录2" }), el("div", { style: "display:flex;gap:8px;" }, [dir2, dir2Btn])]),
@@ -67,8 +67,8 @@ export async function render(container, ctx) {
   });
   actCard.append(actions);
 
-  // 左右结构: 左=预览, 右=输入+操作
-  const layout = el("div", { class: "grid", style: "grid-template-columns:1.6fr 1fr;align-items:start;" });
+  // 左右结构: 左=预览, 右=输入+操作 (移动端自动堆叠为单列)
+  const layout = el("div", { class: "grid split-grid-wide" });
   layout.append(mainCard, el("div", { style: "min-width:0;display:flex;flex-direction:column;gap:12px;" }, [inCard, actCard]));
   container.append(layout);
 

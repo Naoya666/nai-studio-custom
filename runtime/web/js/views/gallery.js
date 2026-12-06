@@ -13,11 +13,11 @@
 // ============================================================
 import { $, el, elSvg, clear, toast, confirmDialog, bus } from "../ui.js";
 import { get, post, imageUrl } from "../api.js";
-import { showView } from "../app.js?v=20261204h";
+import { showView } from "../app.js?v=20261206m";
 import { onViewLeave } from "../viewLifecycle.js";
-import { setGenerateState, sendToImg2img } from "./generate.js?v=20261204h";
-import { openWithImage as pnginfoOpenWithImage } from "./pnginfo.js?v=20261204h";
-import { openSaveStyleFromImageDialog } from "../components/randomArtistsEnhance.js?v=20261204h";
+import { setGenerateState, sendToImg2img } from "./generate.js?v=20261206m";
+import { openWithImage as pnginfoOpenWithImage } from "./pnginfo.js?v=20261206m";
+import { openSaveStyleFromImageDialog } from "../components/randomArtistsEnhance.js?v=20261206m";
 
 let S = null;
 const state = {
@@ -219,6 +219,15 @@ function openViewer(path, name) {
   closeViewer();
   viewerEl = el("div", { class: "img-viewer-overlay" });
 
+  // 支持左右滑动/方向键在当前列表里切换上下张
+  const list = sortedImages();
+  const curIdx = list.findIndex((it) => it.path === path);
+  const stepTo = (delta) => {
+    if (list.length < 2 || curIdx < 0) return;
+    const next = list[(curIdx + delta + list.length) % list.length];
+    if (next) openViewer(next.path, next.name);
+  };
+
   const img = el("img", { src: imageUrl(path), alt: name || "", title: "点击切换 原始大小 / 适应窗口" });
   let zoomed = false;
   img.addEventListener("click", () => {
@@ -227,6 +236,22 @@ function openViewer(path, name) {
     img.style.maxHeight = zoomed ? "none" : "100%";
     img.style.cursor = zoomed ? "zoom-out" : "zoom-in";
   });
+
+  const imgWrap = el("div", { class: "img-viewer-img-wrap" }, [img]);
+  let swX = 0, swY = 0, swActive = false;
+  imgWrap.addEventListener("touchstart", (e) => {
+    if (zoomed || e.touches.length !== 1) { swActive = false; return; }
+    swX = e.touches[0].clientX;
+    swY = e.touches[0].clientY;
+    swActive = true;
+  }, { passive: true });
+  imgWrap.addEventListener("touchend", (e) => {
+    if (!swActive || !e.changedTouches.length) return;
+    swActive = false;
+    const dx = e.changedTouches[0].clientX - swX;
+    const dy = Math.abs(e.changedTouches[0].clientY - swY);
+    if (Math.abs(dx) > 48 && Math.abs(dx) > dy * 1.4) stepTo(dx < 0 ? 1 : -1);
+  }, { passive: true });
 
   const mkBtn = (text, action) => {
     const b = el("button", { class: "btn", type: "button", text });
@@ -277,10 +302,12 @@ function openViewer(path, name) {
   viewerEl.append(
     el("div", { class: "img-viewer-head" }, [
       el("span", { class: "img-viewer-name", text: name || "" }),
+      list.length > 1 ? el("button", { class: "btn btn-sm", type: "button", text: "◀", title: "上一张", onclick: () => stepTo(-1) }) : null,
+      list.length > 1 ? el("button", { class: "btn btn-sm", type: "button", text: "▶", title: "下一张", onclick: () => stepTo(1) }) : null,
       el("button", { class: "btn btn-sm btn-danger", type: "button", text: "✖ 关闭", onclick: closeViewer }),
     ]),
     el("div", { class: "img-viewer-body" }, [
-      el("div", { class: "img-viewer-img-wrap" }, [img]),
+      imgWrap,
       el("div", { class: "img-viewer-side" }, [
         el("div", { class: "img-viewer-tip", text: "操作在主界面完成: 导入生成参数 / 载入图生图基础图片 / 打开法术解析 / 在文件夹中显示 / 删除 (移到回收站)。点击图片可切换原始大小。" }),
         mkBtn("🎯 使用该图片参数", "use-params"),
@@ -740,8 +767,10 @@ export async function render(container, ctx) {
     el("h2", {}, ["📚 图片浏览", el("span", { class: "sub", text: "浏览 ./outputs 输出目录" })]),
   );
 
-  // 左 1/4: 文件夹选择 (可收起/展开)
-  const layout = el("div", { class: "browse-layout" });
+  // 左 1/4: 文件夹选择 (可收起/展开; 移动端默认先收起, 直达图片网格)
+  const layout = el("div", {
+    class: "browse-layout" + (window.matchMedia?.("(max-width: 768px)").matches ? " left-collapsed" : ""),
+  });
   const leftCard = el("div", { class: "card browse-left", style: "margin:0;" }, [
     el("div", { class: "wc-browse-head browse-left-head" }, [
       el("div", { class: "card-title", text: "📂 文件夹" }),

@@ -238,24 +238,40 @@ export function wireAtWildcards(ta, wrap) {
             text: it.kind === "fav" ? "⭐" : it.kind === "random" ? "🎲" : "🃏",
           });
 
-      const subActs = it.kind === "card"
-        ? el("div", { class: "at-item-acts" }, [
-            el("button", {
-              type: "button",
-              class: "at-mini-act",
-              text: "🎲",
-              title: `插入抽卡标签 ${it.token}`,
-              onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); pickItem(it, "token"); },
-            }),
-            el("button", {
-              type: "button",
-              class: "at-mini-act",
-              text: "📄",
-              title: "直接展开插入全部标签文本",
-              onmousedown: (e) => { e.preventDefault(); e.stopPropagation(); pickItem(it, "expand"); },
-            }),
-          ])
-        : null;
+      const bindPickTap = (node, onPick) => {
+        let sx = 0, sy = 0, touchDown = false;
+        node.addEventListener("pointerdown", (e) => {
+          markMenuInteracting();
+          if (e.pointerType === "mouse") {
+            e.preventDefault();
+            e.stopPropagation();
+            onPick(e);
+            return;
+          }
+          touchDown = true;
+          sx = e.clientX;
+          sy = e.clientY;
+        });
+        node.addEventListener("pointerup", (e) => {
+          if (!touchDown) return;
+          touchDown = false;
+          if (Math.hypot(e.clientX - sx, e.clientY - sy) < 8) {
+            e.preventDefault();
+            e.stopPropagation();
+            onPick(e);
+          }
+        });
+        node.addEventListener("pointercancel", () => { touchDown = false; });
+      };
+
+      let subActs = null;
+      if (it.kind === "card") {
+        const bTok = el("button", { type: "button", class: "at-mini-act", text: "🎲", title: `插入抽卡标签 ${it.token}` });
+        const bExp = el("button", { type: "button", class: "at-mini-act", text: "📄", title: "直接展开插入全部标签文本" });
+        bindPickTap(bTok, () => pickItem(it, "token"));
+        bindPickTap(bExp, () => pickItem(it, "expand"));
+        subActs = el("div", { class: "at-item-acts" }, [bTok, bExp]);
+      }
 
       const row = el("div", { class: "at-item" + (idx === 0 ? " active" : "") }, [
         iconNode,
@@ -270,13 +286,31 @@ export function wireAtWildcards(ta, wrap) {
       ]);
 
       row.addEventListener("mouseenter", () => setActive(idx));
-      row.addEventListener("mousedown", (e) => {
-        e.preventDefault();
+      bindPickTap(row, (e) => {
+        if (e.target instanceof Element && e.target.closest(".at-mini-act")) return;
         pickItem(it, e.shiftKey ? "token" : "auto");
       });
       listEl.append(row);
     });
     active = 0;
+  }
+
+  let menuInteracting = false;
+  let menuInteractTimer = null;
+  function markMenuInteracting() {
+    menuInteracting = true;
+    clearTimeout(menuInteractTimer);
+    menuInteractTimer = setTimeout(() => { menuInteracting = false; }, 380);
+  }
+  menu.addEventListener("touchstart", markMenuInteracting, { passive: true });
+  listEl.addEventListener("scroll", markMenuInteracting, { passive: true });
+
+  function clampMenuHeight() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const rect = menu.getBoundingClientRect();
+    const avail = Math.max(120, Math.floor((vv.offsetTop + vv.height) - rect.top - 52));
+    listEl.style.maxHeight = Math.min(280, avail) + "px";
   }
 
   async function sync(forceReload = false) {
@@ -288,6 +322,7 @@ export function wireAtWildcards(ta, wrap) {
       isOpen = true;
       menu.classList.remove("hidden");
     }
+    clampMenuHeight();
     if (!cacheItems.length || forceReload) {
       clear(listEl);
       listEl.append(el("div", { class: "at-empty", text: "正在读取 Wildcards 卡片与收藏..." }));
@@ -298,9 +333,11 @@ export function wireAtWildcards(ta, wrap) {
       currentRange = again;
     }
     renderList(currentRange.query);
+    clampMenuHeight();
   }
 
-  refreshBtn.addEventListener("mousedown", (e) => {
+  refreshBtn.addEventListener("pointerdown", (e) => {
+    markMenuInteracting();
     e.preventDefault();
     e.stopPropagation();
     sync(true);
@@ -310,7 +347,7 @@ export function wireAtWildcards(ta, wrap) {
   ta.addEventListener("compositionend", () => { composing = false; sync(); });
   ta.addEventListener("input", () => sync());
   ta.addEventListener("click", () => sync());
-  ta.addEventListener("blur", () => setTimeout(hide, 180));
+  ta.addEventListener("blur", () => setTimeout(() => { if (!menuInteracting) hide(); }, 220));
 
   // 捕获阶段抢先接管上下键 / 回车 / Tab / Esc, 避免与 Danbooru 补全冲突
   ta.addEventListener("keydown", (e) => {

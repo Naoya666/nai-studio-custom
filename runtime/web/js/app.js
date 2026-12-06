@@ -14,13 +14,13 @@ import { $, $$, el, bus, toast, confirmDialog, choiceDialog, initFancySelects, p
 // 而 ESM 先求值被导入模块, 注册表若定义在本文件会命中 TDZ (整页崩)。
 import { onViewLeave, runViewCleanups } from "./viewLifecycle.js";
 
-import * as generateView from "./views/generate.js?v=20261204h";
+import * as generateView from "./views/generate.js?v=20261206m";
 import * as directorView from "./views/director.js";
 import * as upscaleView from "./views/upscale.js";
-import * as pnginfoView from "./views/pnginfo.js?v=20261204h";
+import * as pnginfoView from "./views/pnginfo.js?v=20261206m";
 import * as selectorView from "./views/selector.js";
-import * as browseView from "./views/gallery.js?v=20261204h";
-import * as pluginsView from "./views/plugins.js?v=20261204h";
+import * as browseView from "./views/gallery.js?v=20261206m";
+import * as pluginsView from "./views/plugins.js?v=20261206m";
 import * as settingsView from "./views/settings.js";
 import * as sponsorView from "./views/sponsor.js";
 import "./wildcardsModal.js"; // Wildcards 全屏弹窗: 全局点击委托 + 按钮处理
@@ -224,6 +224,7 @@ async function boot() {
   initCharmToggle();
   initHardReloadUI();
   initSidebarResize();
+  initMobileShell();
   showView("generate");
 
   // ---- 非关键请求放到首屏渲染之后: 一言 (拉取慢/失败都不影响首屏) ----
@@ -377,6 +378,16 @@ function updateJobStatus() {
     node.textContent = status;
   }
   node.classList.toggle("busy", busy);
+  const mobileLogBtn = document.getElementById("mobile-log-toggle");
+  if (mobileLogBtn) mobileLogBtn.classList.toggle("busy", busy);
+  // 同步移动端顶栏队列徽标
+  const mobileQBadge = document.getElementById("mobile-queue-badge");
+  if (mobileQBadge) {
+    const qTasks = q?.tasks || [];
+    const activeCnt = qTasks.filter((t) => t.status === "running" || t.status === "pending").length;
+    mobileQBadge.textContent = String(activeCnt);
+    mobileQBadge.classList.toggle("hidden", activeCnt === 0);
+  }
   updateTitle(busy);
 }
 
@@ -388,6 +399,8 @@ export function showView(name) {
   activeView = name;
   $$(".nav-item").forEach((n) => n.classList.toggle("active", n.dataset.view === name));
   $$(".view").forEach((v) => { v.style.display = "none"; });
+  syncMobileNavUI(name);
+  closeMobileDrawer();
 
   // 插件视图: 每个已安装插件一个独立页面
   if (name.startsWith("plugin-")) {
@@ -545,6 +558,12 @@ function initSidebarCharm() {
   };
 
   const sync = () => {
+    // 移动端使用抽屉侧边栏, 不显示桌面挂件, 也不写入内联 min-width 干扰抽屉宽度
+    if (isMobileViewport()) {
+      charm.hidden = true;
+      sidebar.style.minWidth = "";
+      return;
+    }
     // 用户用顶栏按钮关掉了挂件, 或者侧边栏收起成 50px 图标栏 (那时会缩成一团, 也没了空档)
     if (!charmEnabled || sidebar.classList.contains("collapsed")) {
       charm.hidden = true;
@@ -1365,6 +1384,149 @@ function initHardReloadUI() {
   });
 }
 
+// ---------------- 移动端壳层 (抽屉导航 / 底部栏 / 更多菜单) ----------------
+
+const mobileMql = window.matchMedia ? window.matchMedia("(max-width: 768px)") : { matches: false };
+export function isMobileViewport() { return !!mobileMql.matches; }
+
+const VIEW_LABELS = {
+  generate: "图片生成",
+  director: "导演工具",
+  upscale: "超分降噪",
+  pnginfo: "法术解析",
+  selector: "图片筛选",
+  browse: "图片浏览",
+  plugins: "插件商店",
+  settings: "配置设置",
+  sponsor: "支持鸣谢",
+};
+
+function syncMobileNavUI(name) {
+  const titleEl = document.getElementById("mobile-view-title");
+  if (titleEl) {
+    if (name.startsWith("plugin-")) {
+      const pname = name.slice("plugin-".length);
+      const p = (appState?.plugins || []).find((it) => it.name === pname);
+      titleEl.textContent = p?.title || pname;
+    } else {
+      titleEl.textContent = VIEW_LABELS[name] || "Auto-NovelAI";
+    }
+  }
+  const tabbar = document.getElementById("mobile-tabbar");
+  if (tabbar) {
+    const knownTabs = new Set(["generate", "browse", "selector", "pnginfo"]);
+    tabbar.querySelectorAll(".mtab-item").forEach((btn) => {
+      if (btn.dataset.view) btn.classList.toggle("active", btn.dataset.view === name);
+      else if (btn.dataset.action === "drawer") btn.classList.toggle("active", !knownTabs.has(name));
+    });
+  }
+}
+
+function setMobileDrawerOpen(open) {
+  const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const toggleBtn = document.getElementById("mobile-nav-toggle");
+  if (!sidebar) return;
+  const on = !!open && isMobileViewport();
+  sidebar.classList.toggle("drawer-open", on);
+  if (backdrop) backdrop.hidden = !on;
+  if (toggleBtn) toggleBtn.setAttribute("aria-expanded", on ? "true" : "false");
+  if (on) closeMobileMoreMenu();
+}
+
+function closeMobileDrawer() { setMobileDrawerOpen(false); }
+
+function closeMobileMoreMenu() {
+  const menu = document.getElementById("mobile-more-menu");
+  const btn = document.getElementById("mobile-more-toggle");
+  if (menu) menu.hidden = true;
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function initMobileShell() {
+  const sidebar = document.getElementById("sidebar");
+  const navToggle = document.getElementById("mobile-nav-toggle");
+  const drawerClose = document.getElementById("mobile-drawer-close");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const moreToggle = document.getElementById("mobile-more-toggle");
+  const moreMenu = document.getElementById("mobile-more-menu");
+  const mobileQueue = document.getElementById("mobile-queue-toggle");
+  const tabbar = document.getElementById("mobile-tabbar");
+
+  navToggle?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setMobileDrawerOpen(!sidebar?.classList.contains("drawer-open"));
+  });
+  drawerClose?.addEventListener("click", closeMobileDrawer);
+  backdrop?.addEventListener("click", closeMobileDrawer);
+
+  // 抽屉左滑关闭手势
+  if (sidebar) {
+    let sx = 0, sy = 0, tracking = false;
+    sidebar.addEventListener("touchstart", (e) => {
+      if (!isMobileViewport() || !sidebar.classList.contains("drawer-open") || e.touches.length !== 1) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      tracking = true;
+    }, { passive: true });
+    sidebar.addEventListener("touchend", (e) => {
+      if (!tracking || !e.changedTouches.length) return;
+      tracking = false;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = Math.abs(e.changedTouches[0].clientY - sy);
+      if (dx < -55 && Math.abs(dx) > dy * 1.4) closeMobileDrawer();
+    }, { passive: true });
+  }
+
+  // 顶栏「队列」快捷入口代理原有队列按钮
+  mobileQueue?.addEventListener("click", () => {
+    closeMobileMoreMenu();
+    document.getElementById("queue-toggle")?.click();
+  });
+
+  // 顶栏「更多」菜单
+  moreToggle?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!moreMenu) return;
+    const nextOpen = moreMenu.hidden;
+    moreMenu.hidden = !nextOpen;
+    moreToggle.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+    if (nextOpen) closeMobileDrawer();
+  });
+  moreMenu?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".mobile-more-item");
+    if (!btn) return;
+    const targetId = btn.dataset.proxy;
+    closeMobileMoreMenu();
+    if (targetId) document.getElementById(targetId)?.click();
+  });
+  document.addEventListener("click", (e) => {
+    if (!moreMenu || moreMenu.hidden) return;
+    if (!moreMenu.contains(e.target) && !moreToggle?.contains(e.target)) closeMobileMoreMenu();
+  });
+
+  // 底部快捷导航栏
+  tabbar?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".mtab-item");
+    if (!btn) return;
+    closeMobileMoreMenu();
+    if (btn.dataset.action === "drawer") {
+      setMobileDrawerOpen(!sidebar?.classList.contains("drawer-open"));
+    } else if (btn.dataset.view) {
+      showView(btn.dataset.view);
+      const main = document.getElementById("main");
+      if (main) main.scrollTop = 0;
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeMobileDrawer();
+      closeMobileMoreMenu();
+    }
+  });
+}
+
 // ---------------- 侧边栏拖拽调整宽度 ----------------
 
 function initSidebarResize() {
@@ -1374,18 +1536,38 @@ function initSidebarResize() {
   if (!sidebar) return;
   // 键名带 -v4: 默认宽度放宽到 200px (给右侧挂件留出空档), 沿用旧键名会让历史保存值覆盖掉新默认值
   const saved = localStorage.getItem("anr-sidebar-width-v4");
-  if (saved) sidebar.style.width = saved + "px";
 
-  // 恢复折叠状态
-  if (localStorage.getItem("anr-sidebar-collapsed") === "1") {
-    sidebar.classList.add("collapsed");
-    sidebar.style.width = "50px";
-    sidebar.style.minWidth = "50px";
-    if (collapseBtn) collapseBtn.textContent = "▶";
-  }
+  const applySidebarLayoutMode = () => {
+    if (isMobileViewport()) {
+      // 移动端使用抽屉模式: 清除桌面内联宽高与收起类, 避免抽屉只显示 50px 图标条
+      sidebar.style.width = "";
+      sidebar.style.minWidth = "";
+      sidebar.classList.remove("collapsed");
+      return;
+    }
+    closeMobileDrawer();
+    closeMobileMoreMenu();
+    if (localStorage.getItem("anr-sidebar-collapsed") === "1") {
+      sidebar.classList.add("collapsed");
+      sidebar.style.width = "50px";
+      sidebar.style.minWidth = "50px";
+      if (collapseBtn) collapseBtn.textContent = "▶";
+    } else {
+      sidebar.classList.remove("collapsed");
+      const w = localStorage.getItem("anr-sidebar-width-v4") || saved;
+      sidebar.style.width = w ? w + "px" : "";
+      sidebar.style.minWidth = "";
+      if (collapseBtn) collapseBtn.textContent = "◀ 收起";
+    }
+    scheduleCharmSync();
+  };
+
+  applySidebarLayoutMode();
+  mobileMql.addEventListener?.("change", applySidebarLayoutMode);
 
   if (resizer) {
     resizer.addEventListener("mousedown", (e) => {
+      if (isMobileViewport()) return;
       e.preventDefault();
       if (sidebar.classList.contains("collapsed")) return;
       resizer.classList.add("active");

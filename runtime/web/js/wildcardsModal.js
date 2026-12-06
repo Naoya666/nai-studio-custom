@@ -12,11 +12,11 @@
 // 触发按钮由 ui.js 的 wildcardsButton() 创建 (.wc-open-btn),
 // 此处在 document 上做一次全局点击委托统一打开弹窗。
 // ============================================================
-import { $, $$, el, clear, toast, bus, wireAutocomplete } from "./ui.js";
+import { $, $$, el, clear, toast, bus, wireAutocomplete, isCoarsePointer, lockBodyScroll } from "./ui.js";
 import { post } from "./api.js";
 import { renderPanel, cardSelection, cardDrag, promptSelection, vibeSelection, activeLib } from "./views/wildcards.js";
 import { builtinPromptGroups } from "./data/builtinPrompts.js";
-import { appState } from "./app.js?v=20261204h";
+import { appState } from "./app.js?v=20261206m";
 
 let modalOpen = false;
 
@@ -304,7 +304,12 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
       if (e.key === "Enter") { e.preventDefault(); commit(); }
       else if (e.key === "Escape") { e.stopPropagation(); cancel(); }
     });
-    input.addEventListener("blur", () => { if (input.value.trim()) commit(); else cancel(); });
+    input.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (input.dataset.suggestPicking === "1") return;
+        if (input.value.trim()) commit(); else cancel();
+      }, 150);
+    });
     inputChip.append(input);
     if (anchor) chipsView.replaceChild(inputChip, anchor);
     else chipsView.append(inputChip);
@@ -333,6 +338,15 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
   function removeTag(i) {
     const tags = splitTags(ta.value);
     tags.splice(i, 1);
+    applyTags(tags);
+  }
+
+  function moveTag(i, delta) {
+    const tags = splitTags(ta.value);
+    const target = i + delta;
+    if (i < 0 || target < 0 || target >= tags.length) return;
+    const [moved] = tags.splice(i, 1);
+    tags.splice(target, 0, moved);
     applyTags(tags);
   }
 
@@ -369,7 +383,12 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
       if (e.key === "Enter") { e.preventDefault(); commit(); }
       else if (e.key === "Escape") { e.stopPropagation(); cancel(); }
     });
-    input.addEventListener("blur", commit);
+    input.addEventListener("blur", () => {
+      setTimeout(() => {
+        if (input.dataset.suggestPicking === "1") return;
+        commit();
+      }, 150);
+    });
     chip.append(input);
     input.focus();
     input.select();
@@ -395,7 +414,17 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
     });
   }
 
-  /** 换行块: 只是分隔符, 没有权重与文本编辑, 只保留删除 (可拖动调整位置) */
+  function wireChipTouchSelect(chip) {
+    chip.addEventListener("click", (e) => {
+      if (!isCoarsePointer()) return;
+      if (e.target instanceof Element && (e.target.closest(".p-chip-ops") || e.target.closest("input"))) return;
+      const was = chip.classList.contains("touch-selected");
+      $$(".p-chip.touch-selected", chipsView).forEach((c) => c.classList.remove("touch-selected"));
+      if (!was) chip.classList.add("touch-selected");
+    });
+  }
+
+  /** 换行块: 只是分隔符, 没有权重与文本编辑, 只保留删除 (可拖动/移动调整位置) */
   function makeBreakChip(i) {
     const chip = el("div", {
       class: "p-chip p-chip-break",
@@ -405,7 +434,10 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
       el("div", { class: "p-chip-zh", text: "换行" }),   // 副标题固定在译文行, 与普通标签块的排版一致
     ]);
     wireChipDrag(chip, BREAK, i);
+    wireChipTouchSelect(chip);
     chip.append(el("div", { class: "p-chip-ops" }, [
+      el("span", { class: "p-op p-op-touch", title: "左移", text: "◀", onclick: () => moveTag(i, -1) }),
+      el("span", { class: "p-op p-op-touch", title: "右移", text: "▶", onclick: () => moveTag(i, +1) }),
       el("span", { class: "p-op p-op-danger", title: "删除这个换行", text: "×", onclick: () => removeTag(i) }),
     ]));
     return chip;
@@ -423,7 +455,10 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
       el("div", { class: "p-chip-zh", text: zh }),  // 始终占位, 保证有/无翻译的标签等高
     ]);
     wireChipDrag(chip, raw, i);
+    wireChipTouchSelect(chip);
     const ops = el("div", { class: "p-chip-ops" }, [
+      el("span", { class: "p-op p-op-touch", title: "左移", text: "◀", onclick: () => moveTag(i, -1) }),
+      el("span", { class: "p-op p-op-touch", title: "右移", text: "▶", onclick: () => moveTag(i, +1) }),
       el("span", { class: "p-op", title: "降低权重 (−0.1)", text: "▼", onclick: () => setWeight(i, -0.1) }),
       el("span", { class: "p-op", title: "增加权重 (+0.1)", text: "▲", onclick: () => setWeight(i, +0.1) }),
       el("span", { class: "p-op", title: "编辑", text: "✎", onclick: () => startEdit(i) }),
@@ -644,13 +679,13 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
       try { source.dispatchEvent(new Event("change", { bubbles: true })); } catch { /* 忽略 */ }
     }
     document.removeEventListener("keydown", onKey);
+    lockBodyScroll(false);
     overlay.remove();
-    document.body.style.overflow = "";
   }
   function onKey(e) { if (e.key === "Escape") close(); }
 
   closeBtn.addEventListener("click", close);
-  overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(); });
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
   document.addEventListener("keydown", onKey);
 
   overlay.append(box);
@@ -661,8 +696,8 @@ export function openWildcardsModal(source, { title = "提示词", only = null } 
   } else {
     box.append(header, promptSec, body);
   }
+  lockBodyScroll(true);
   document.body.append(overlay);
-  document.body.style.overflow = "hidden";
 
   renderPanel(body, { app: appState || null }, { addTarget, only }).catch((e) => {
     clear(body);

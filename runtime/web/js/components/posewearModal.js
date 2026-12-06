@@ -4,7 +4,7 @@
 //   - Tab 2: 角色/人物(原创人设 + 6100+热门二游动漫角色) + 姿势(标准/景深 + 单双人) +
 //            服装 + 表情 + 场景 + 光影 + 发型 + 道具 + 家具 + 人像构图 全套盲盒搭配
 // ============================================================
-import { el, clear, toast } from "../ui.js";
+import { el, clear, toast, copyText, lockBodyScroll } from "../ui.js";
 import { get } from "../api.js";
 
 const TEXT_CARD_STYLE = {
@@ -68,6 +68,7 @@ function openPwLightbox(src, title, fallbackSrc = "") {
   });
   const close = () => {
     ov.remove();
+    lockBodyScroll(false);
     document.removeEventListener("keydown", onKey, true);
   };
   const onKey = (e) => {
@@ -79,6 +80,7 @@ function openPwLightbox(src, title, fallbackSrc = "") {
   ov.addEventListener("click", close);
   document.addEventListener("keydown", onKey, true);
   ov.append(img, cap);
+  lockBodyScroll(true);
   document.body.append(ov);
 }
 
@@ -123,6 +125,7 @@ export function openPoseWearModal({ onAppend, onReplace } = {}) {
 
   function closeModal() {
     overlay.remove();
+    lockBodyScroll(false);
     document.removeEventListener("keydown", onKeyDown);
   }
   function onKeyDown(e) {
@@ -617,10 +620,8 @@ export function openPoseWearModal({ onAppend, onReplace } = {}) {
       class: "btn btn-sm btn-ghost",
       text: "📋 复制词",
       onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(curPrompt);
-          toast("已复制提示词 ✅", "success", 1800);
-        } catch {}
+        if (await copyText(curPrompt)) toast("已复制提示词 ✅", "success", 1800);
+        else toast("复制失败", "error", 1800);
       },
     });
 
@@ -858,6 +859,7 @@ export function openPoseWearModal({ onAppend, onReplace } = {}) {
   // ---- Init ----
   modal.append(header, browsePane, basketBar, drawPane);
   overlay.append(modal);
+  lockBodyScroll(true);
   document.body.append(overlay);
   renderBasket();
   renderSlotToggles();

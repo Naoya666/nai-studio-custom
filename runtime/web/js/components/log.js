@@ -107,12 +107,45 @@ export function initLogConsole() {
     }
   }
 
+  const mobileMql = window.matchMedia ? window.matchMedia("(max-width: 768px)") : { matches: false };
+  const isMobile = () => !!mobileMql.matches;
+  const logBackdrop = document.getElementById("log-backdrop");
+  const mobileLogBtn = document.getElementById("mobile-log-toggle");
+
+  const setMobileLogOpen = (open) => {
+    const on = !!open && isMobile();
+    panel.classList.toggle("mobile-open", on);
+    if (on) {
+      panel.classList.remove("collapsed");
+      panel.style.height = "";
+      document.getElementById("log-toggle").textContent = "关闭";
+      body.scrollTop = body.scrollHeight;
+    } else if (isMobile()) {
+      panel.classList.add("collapsed");
+      panel.style.height = "";
+      document.getElementById("log-toggle").textContent = "展开";
+    }
+    if (logBackdrop) logBackdrop.hidden = !on;
+  };
+
+  mobileLogBtn?.addEventListener("click", () => {
+    setMobileLogOpen(!panel.classList.contains("mobile-open"));
+  });
+  logBackdrop?.addEventListener("click", () => setMobileLogOpen(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && panel.classList.contains("mobile-open")) setMobileLogOpen(false);
+  });
+
   document.getElementById("log-clear").addEventListener("click", () => {
     pendingLines = [];   // 还没插进 DOM 的也一并丢掉, 否则下一帧会被补回来
     clear(body);
     count = 0;
   });
   document.getElementById("log-toggle").addEventListener("click", () => {
+    if (isMobile()) {
+      setMobileLogOpen(!panel.classList.contains("mobile-open"));
+      return;
+    }
     const collapsed = panel.classList.toggle("collapsed");
     document.getElementById("log-toggle").textContent = collapsed ? "展开" : "收起";
     // 展开时保证足够高度能看到日志 (避免拖拽后残留过小高度)
@@ -127,10 +160,27 @@ export function initLogConsole() {
 
   // 拖拽调整日志面板高度
   const resizer = document.getElementById("log-resizer");
+  const syncLogLayoutMode = () => {
+    if (isMobile()) {
+      panel.classList.remove("mobile-open");
+      panel.classList.add("collapsed");
+      panel.style.height = "";
+      if (logBackdrop) logBackdrop.hidden = true;
+      document.getElementById("log-toggle").textContent = "展开";
+    } else {
+      panel.classList.remove("mobile-open");
+      if (logBackdrop) logBackdrop.hidden = true;
+      const savedH = localStorage.getItem("anr-log-height");
+      if (savedH) panel.style.height = savedH + "px";
+      document.getElementById("log-toggle").textContent = panel.classList.contains("collapsed") ? "展开" : "收起";
+    }
+  };
+  syncLogLayoutMode();
+  mobileMql.addEventListener?.("change", syncLogLayoutMode);
+
   if (resizer) {
-    const savedH = localStorage.getItem("anr-log-height");
-    if (savedH) panel.style.height = savedH + "px";
     resizer.addEventListener("mousedown", (e) => {
+      if (isMobile()) return;
       e.preventDefault();
       resizer.classList.add("active");
       // 拖拽时自动展开 (取消折叠)

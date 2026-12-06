@@ -4,7 +4,7 @@
 //   - 图片与标签全部经由服务端代理拉取，免翻墙/无跨域/无 CF 盾卡顿
 //   - 自动按 画师 / 角色 / 作品 / 画面与服装 分类并附带中文翻译，支持逐条勾选
 // ============================================================
-import { el, clear, toast } from "../ui.js";
+import { el, clear, toast, isCoarsePointer, lockBodyScroll } from "../ui.js";
 import { get } from "../api.js";
 
 const HOT_TAGS_STORAGE_KEY = "nai_db_hot_tags_v1";
@@ -60,6 +60,7 @@ function openImageLightbox(src, title) {
   });
   const close = () => {
     ov.remove();
+    lockBodyScroll(false);
     document.removeEventListener("keydown", onKey, true);
   };
   const onKey = (e) => {
@@ -71,6 +72,7 @@ function openImageLightbox(src, title) {
   ov.addEventListener("click", close);
   document.addEventListener("keydown", onKey, true);
   ov.append(img, cap);
+  lockBodyScroll(true);
   document.body.append(ov);
 }
 
@@ -107,6 +109,7 @@ export function openDanbooruModal({ onAppend, onReplace, onSetStyleArtist, hasAc
 
   function closeModal() {
     overlay.remove();
+    lockBodyScroll(false);
     document.removeEventListener("keydown", onKeyDown);
   }
   function onKeyDown(e) {
@@ -337,10 +340,26 @@ export function openDanbooruModal({ onAppend, onReplace, onSetStyleArtist, hasAc
           it.zh ? el("span", { class: "db-ac-zh", text: it.zh }) : null,
           it.count ? el("span", { class: "db-ac-cnt", text: it.count >= 1000 ? `${(it.count / 1000).toFixed(1)}k` : String(it.count) }) : null,
         ]);
-        row.addEventListener("mousedown", (e) => {
-          e.preventDefault();
-          applySuggestion(it.value);
+        let sx = 0, sy = 0, touchDown = false;
+        row.addEventListener("pointerdown", (e) => {
+          if (e.pointerType === "mouse") {
+            e.preventDefault();
+            applySuggestion(it.value);
+            return;
+          }
+          touchDown = true;
+          sx = e.clientX;
+          sy = e.clientY;
         });
+        row.addEventListener("pointerup", (e) => {
+          if (!touchDown) return;
+          touchDown = false;
+          if (Math.hypot(e.clientX - sx, e.clientY - sy) < 8) {
+            e.preventDefault();
+            applySuggestion(it.value);
+          }
+        });
+        row.addEventListener("pointercancel", () => { touchDown = false; });
         acBox.append(row);
       }
       acBox.classList.remove("hidden");
@@ -727,8 +746,10 @@ export function openDanbooruModal({ onAppend, onReplace, onSetStyleArtist, hasAc
 
   modal.append(header, searchBar, bodyEl);
   overlay.append(modal);
+  lockBodyScroll(true);
   document.body.append(overlay);
-  searchInput.focus();
+  // 触控设备打开弹窗时不自动唤起软键盘, 避免直接遮住热门结果列表
+  if (!isCoarsePointer()) searchInput.focus();
 
   // 打开弹窗即自动拉取今日热门作品，开箱即看
   doSearch("", 1);

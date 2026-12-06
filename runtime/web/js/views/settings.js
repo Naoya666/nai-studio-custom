@@ -21,7 +21,7 @@ export async function render(container, ctx) {
   const settings = S.app.settings;
 
   const card = el("div", { class: "card settings-card" });
-  const grid = el("div", { class: "grid grid-2", style: "padding-top:34px;" });
+  const grid = el("div", { class: "grid grid-2 settings-grid-pad" });
 
   // 共享链接相关控件 (开关 + 链接展示), 供 applyShareUI 显隐
   let shareLinkBox = null;

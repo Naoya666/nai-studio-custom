@@ -73,7 +73,7 @@ export async function render(container, ctx) {
   // 右上角共享动作条 (跨页签显示当前引擎的开始/停止)
   const actBar = el("div", { class: "view-head" });
 
-  const layout = el("div", { class: "grid", style: "grid-template-columns:1fr 1.6fr;align-items:start;" });
+  const layout = el("div", { class: "grid split-grid-tool" });
   layout.append(el("div", { style: "min-width:0;" }, [baseCard]), outCard);
   container.append(actBar, layout);
 

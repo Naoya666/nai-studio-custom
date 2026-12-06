@@ -3,7 +3,7 @@
 // 数据来源: SSE queue:update 事件 (app.js 转发到 bus), 打开时主动拉取一次
 // ============================================================
 import { get, post } from "./api.js";
-import { bus, el, toast } from "./ui.js";
+import { bus, el, toast, lockBodyScroll } from "./ui.js";
 
 let snapshot = null;      // 最近一次队列快照
 let overlay = null;       // 当前弹窗 DOM
@@ -170,6 +170,8 @@ const refresh = () => apply(() => get("/api/queue"));
 
 // ---------------- 弹窗开关 ----------------
 
+function onQueueKey(e) { if (e.key === "Escape") close(); }
+
 function open() {
   if (isOpen) return;
   isOpen = true;
@@ -187,12 +189,17 @@ function open() {
   ]);
   overlay.append(modal);
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  document.addEventListener("keydown", onQueueKey);
+  lockBodyScroll(true);
   document.body.append(overlay);
   refresh();
 }
 
 function close() {
+  if (!isOpen) return;
   isOpen = false;
+  document.removeEventListener("keydown", onQueueKey);
+  lockBodyScroll(false);
   overlay?.remove();
   overlay = null;
 }

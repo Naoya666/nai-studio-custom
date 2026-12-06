@@ -10,6 +10,8 @@ import {
     enableDrop,
     registerPasteImageZone,
     $$,
+    isCoarsePointer,
+    lockBodyScroll,
 } from "../ui.js";
 import { imageUrl, uploadFiles, get } from "../api.js";
 import {
@@ -111,7 +113,8 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     state.outpaint = { top: 0, bottom: 0, left: 0, right: 0, seam: state.outpaint?.seam || 16 };
     if (typeof syncOutpaintUI === "function") syncOutpaintUI();
     clear(canvasWrap);
-    canvasWrap.append(compositeCanvas, restoreBtn, removeOverlayBtn);
+    canvasWrap.classList.add("has-image");
+    canvasWrap.append(compositeCanvas, restoreBtn, removeOverlayBtn, zoomControls);
     renderComposite();
     updateRemoveBtn();
     // 换图复位缩放视图到默认位置与大小
@@ -377,10 +380,11 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
   /** 右下角手柄是否可用: 与平移同一前提, 只是命中区域不同 */
   const canDragHandle = canEditCropRect;
 
-  /** 指针 (图像坐标) 是否压在右下角调整手柄上 */
-  function isOnCropHandle(x, y) {
+  /** 指针 (图像坐标) 是否压在右下角调整手柄上; 触控设备自动放大命中半径 */
+  function isOnCropHandle(x, y, isTouch = false) {
     // 外框伸出图片外时圆心会被钳到画布角上, 命中区必须用同一个圆心 (见 cropHandleCenter)
-    return canDragHandle() && hitCropHandle(state.cropRect, x, y, canvasScale(), { w: bgCanvas.width, h: bgCanvas.height });
+    const hitR = (isTouch || isCoarsePointer()) ? 24 : undefined;
+    return canDragHandle() && hitCropHandle(state.cropRect, x, y, canvasScale(), { w: bgCanvas.width, h: bgCanvas.height }, hitR);
   }
 
   /**
@@ -762,17 +766,76 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     };
   }
 
+  // ---- 多指触控缩放 / 平移状态 ----
+  const activePointers = new Map(); // pointerId -> { x, y }
+  let activeDrawPointerId = null;
+  let lastDrawStartMs = 0;
+  let lastDrawPushedHistory = false;
+  let panMode = false;
+  let singlePan = null; // { pointerId, sx, sy, vx, vy }
+  let pinchState = null; // { dist, midX, midY, scale, x, y, canvasL, canvasT }
+
+  function beginPinchFromPointers() {
+    const pts = [...activePointers.values()];
+    if (pts.length < 2) return;
+    const [a, b] = pts;
+    const dist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const r = compositeCanvas.getBoundingClientRect();
+    pinchState = {
+      dist,
+      midX,
+      midY,
+      scale: view.scale,
+      x: view.x,
+      y: view.y,
+      canvasL: r.left - view.x,
+      canvasT: r.top - view.y,
+    };
+  }
+
   function startStroke(e) {
     if (!state.image) return;
     e.preventDefault();
-    state.drawing = true;
-    // 指针捕获: 拖拽移出画布也持续接收事件, 松开才结束
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { compositeCanvas.setPointerCapture(e.pointerId); } catch {}
+
+    // 第二根手指落下: 立即切换为双指缩放/平移; 若第一指刚落笔 (<260ms) 误画了单点则自动撤销
+    if (activePointers.size >= 2) {
+      if (shapeDrag || cropDrag) cancelShape();
+      if (state.drawing && lastDrawPushedHistory && (Date.now() - lastDrawStartMs < 260)) {
+        state.drawing = false;
+        strokeTail = null;
+        lastDrawPushedHistory = false;
+        undoHistory();
+      } else {
+        state.drawing = false;
+        strokeTail = null;
+      }
+      activeDrawPointerId = null;
+      singlePan = null;
+      hideBrushCursor();
+      beginPinchFromPointers();
+      return;
+    }
+
+    // 单指平移模式 (移动端便捷平移放大后的画布)
+    if (panMode) {
+      singlePan = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+      return;
+    }
+
+    const isTouch = e.pointerType === "touch";
+    state.drawing = true;
+    activeDrawPointerId = e.pointerId;
+    lastDrawStartMs = Date.now();
+    lastDrawPushedHistory = false;
     const { x, y } = getPos(e);
     // 裁剪重绘: 压在外框右下角的手柄上 -> 调整已有选框 (左上角固定), 而不是重新框一个
-    if (isOnCropHandle(x, y)) {
+    if (isOnCropHandle(x, y, isTouch)) {
       const r = state.cropRect;
-      cropDrag = { kind: "handle", sx: r.x, sy: r.y, cx: x, cy: y, mx: e.clientX, my: e.clientY, rect: { ...r } };
+      cropDrag = { kind: "handle", sx: r.x, sy: r.y, cx: x, cy: y, mx: e.clientX, my: e.clientY, isTouch, rect: { ...r } };
       updateShapeSizeLabel();
       renderComposite();
       return;
@@ -781,7 +844,7 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     if (canEditCropRect() && hitCropRect(state.cropRect, x, y)) {
       const r = state.cropRect;
       cropDrag = {
-        kind: "move", sx: x, sy: y, cx: x, cy: y, mx: e.clientX, my: e.clientY,
+        kind: "move", sx: x, sy: y, cx: x, cy: y, mx: e.clientX, my: e.clientY, isTouch,
         orig: { ...r }, rect: { ...r },
       };
       updateShapeSizeLabel();
@@ -791,7 +854,7 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     // 裁剪框选: 在框外拖出"外框 + 内缩 a 的内框"的闭环选框, 松开时提交 (全局只能有一个外框)
     if (state.tool === "crop" && isCropActive()) {
       cropDrag = {
-        kind: "new", sx: x, sy: y, cx: x, cy: y, mx: e.clientX, my: e.clientY,
+        kind: "new", sx: x, sy: y, cx: x, cy: y, mx: e.clientX, my: e.clientY, isTouch,
         rect: normalizeCropRect(x, y, 0, 0),
       };
       updateShapeSizeLabel();
@@ -801,18 +864,20 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     // 裁剪重绘: 画笔/橡皮只能在内侧框内使用, 还没框选就先提示 (否则会画到裁剪范围之外的蒙版上)
     if (isCropActive() && !state.cropRect && (state.tool === "brush" || state.tool === "eraser")) {
       state.drawing = false;
+      activeDrawPointerId = null;
       toast("请先用「▣ 裁剪」框出重绘区域", "warning");
       return;
     }
     // 快速选区工具: 记下起点, 拖拽实时预览, 松开时提交填充
     if (state.tool === "rect" || state.tool === "ellipse" || state.tool === "lasso") {
-      shapeDrag = { tool: state.tool, sx: x, sy: y, cx: x, cy: y, points: [{ x, y }], mx: e.clientX, my: e.clientY };
+      shapeDrag = { tool: state.tool, sx: x, sy: y, cx: x, cy: y, points: [{ x, y }], mx: e.clientX, my: e.clientY, isTouch };
       renderComposite();
       drawShapePreview();
       return;
     }
     const layer = activeLayer();
     pushHistory([layer]);
+    lastDrawPushedHistory = true;
     // 遮罩层与涂鸦层走同一条网格化路径: 落点吸附到 8x8 格子中心后整格填充。
     // tail 记录上一个落点, 拖动时用来连成连续笔迹。
     const p = snapToCellCenter(x, y);
@@ -822,20 +887,46 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
   }
 
   function moveStroke(e) {
-    if (!state.drawing || !state.image) return;
+    if (!state.image) return;
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    // 双指捏合缩放 + 平移
+    if (pinchState && activePointers.size >= 2) {
+      e.preventDefault();
+      const [a, b] = [...activePointers.values()];
+      const dist = Math.max(10, Math.hypot(b.x - a.x, b.y - a.y));
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      const newScale = Math.min(VIEW_MAX, Math.max(VIEW_MIN, pinchState.scale * (dist / pinchState.dist)));
+      const ratio = newScale / pinchState.scale;
+      const cx0 = pinchState.midX - pinchState.canvasL;
+      const cy0 = pinchState.midY - pinchState.canvasT;
+      view.scale = newScale;
+      view.x = (midX - pinchState.canvasL) - (cx0 - pinchState.x) * ratio;
+      view.y = (midY - pinchState.canvasT) - (cy0 - pinchState.y) * ratio;
+      applyView();
+      return;
+    }
+    // 单指平移模式
+    if (singlePan && e.pointerId === singlePan.pointerId) {
+      e.preventDefault();
+      view.x = singlePan.vx + (e.clientX - singlePan.sx);
+      view.y = singlePan.vy + (e.clientY - singlePan.sy);
+      applyView();
+      return;
+    }
+    if (!state.drawing || (activeDrawPointerId !== null && e.pointerId !== activeDrawPointerId)) return;
     e.preventDefault();
     const { x, y } = getPos(e);
     // 裁剪框选拖拽: 实时合法化外框并预览 (含尺寸标签); 拖右下角手柄时左上角固定不动
     if (cropDrag) {
-      // 裁剪框要能拖到图片外面 (外框最多每边外扩 a, 由 normalizeCropRect 收敛到合法值):
-      // 指针跑出画布时不夹回来, 否则永远拖不出"外框伸到图外、内框贴着图片边缘"的框。
       cropDrag.cx = x;
       cropDrag.cy = y;
       cropDrag.mx = e.clientX;
       cropDrag.my = e.clientY;
       cropDrag.rect = cropDrag.kind === "handle" ? rectFromHandleDrag(cropDrag)
         : cropDrag.kind === "move" ? rectFromMoveDrag(cropDrag) : rectFromDrag(cropDrag);
-      // 拖拽期间就把"外框/内框/生成块"尺寸刷新到选框右上角的标签上, 而不是等松手才更新
       renderComposite();
       updateShapeSizeLabel();
       return;
@@ -855,7 +946,6 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
       return;
     }
     // 遮罩层与涂鸦层统一: 从上一次落点连线到本次落点, 覆盖到的格子整格填充。
-    // 落点吸附格心 => 指针在同一个格子内小幅移动时吸附结果不变, 自然不会重复填充 (幂等)。
     const p = snapToCellCenter(x, y);
     if (!strokeTail) strokeTail = p;
     if (p.x !== strokeTail.x || p.y !== strokeTail.y) {
@@ -865,7 +955,19 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     renderComposite();
   }
 
-  function endStroke() {
+  function endStroke(e) {
+    if (e && e.pointerId != null) {
+      activePointers.delete(e.pointerId);
+      if (singlePan && e.pointerId === singlePan.pointerId) singlePan = null;
+      if (pinchState && activePointers.size < 2) pinchState = null;
+      if (activeDrawPointerId !== null && e.pointerId !== activeDrawPointerId) return;
+    } else {
+      activePointers.clear();
+      singlePan = null;
+      pinchState = null;
+    }
+    activeDrawPointerId = null;
+    lastDrawPushedHistory = false;
     if (cropDrag) { commitCrop(); return; }   // 裁剪框选: 松开时提交
     if (shapeDrag) { commitShape(); return; }   // 选区: 松开时提交
     strokeTail = null;
@@ -875,17 +977,29 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
   compositeCanvas.addEventListener("pointerdown", startStroke);
   compositeCanvas.addEventListener("pointermove", moveStroke);
   compositeCanvas.addEventListener("pointerup", endStroke);
+  compositeCanvas.addEventListener("pointercancel", (e) => {
+    activePointers.delete(e.pointerId);
+    if (singlePan && e.pointerId === singlePan.pointerId) singlePan = null;
+    if (pinchState && activePointers.size < 2) pinchState = null;
+    if (shapeDrag || cropDrag) cancelShape();
+    activeDrawPointerId = null;
+    strokeTail = null;
+    state.drawing = false;
+    hideBrushCursor();
+  });
   // 兜底: 指针捕获万一没生效 (setPointerCapture 抛错时只有 try/catch 吞掉), 松手又发生在画布外,
   // 拖拽就会卡在"进行中"; 窗口级再收一次 pointerup —— 画布上那次已经提交过的话 cropDrag 已是 null,
   // 这里什么也不做 (幂等)。
-  window.addEventListener("pointerup", () => {
-    if (cropDrag) endStroke();
+  window.addEventListener("pointerup", (e) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) pinchState = null;
+    if (singlePan && e.pointerId === singlePan.pointerId) singlePan = null;
+    if (cropDrag) endStroke(e);
   });
-  // 指针移出画布: 画笔/橡皮/选区到此结束 (与原来一致); 但裁剪框拖拽不能就此提交 ——
-  // 本功能就是要把外框拖到图片外面去, 一离开画布就提交等于永远拖不出去 (松手才算结束)。
-  compositeCanvas.addEventListener("pointerleave", () => {
-    if (cropDrag) return;
-    endStroke();
+  // 指针移出画布: 鼠标离开时结束; 触控由 pointerup/pointercancel 托管 (不因边缘误断)
+  compositeCanvas.addEventListener("pointerleave", (e) => {
+    if (e.pointerType === "touch" || cropDrag || pinchState || singlePan) return;
+    endStroke(e);
   });
 
   // ---- 画笔/橡皮悬停区域提示 ----
@@ -1058,10 +1172,12 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
   }
 
   compositeCanvas.addEventListener("pointerenter", (e) => {
+    if (e.pointerType === "touch") { hideBrushCursor(); return; }
     updateBrushCursor(e.clientX, e.clientY);
     updateCropHandleCursor(e);
   });
   compositeCanvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") { hideBrushCursor(); return; }
     updateBrushCursor(e.clientX, e.clientY);
     updateCropHandleCursor(e);
   });
@@ -1163,8 +1279,10 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     // 与画笔预览同一套基准: 相对 canvasWrap 的**包含块原点** (getBoundingClientRect 含边框, 要减掉)
     const wrapRect = canvasWrap.getBoundingClientRect();
     const boxL = wrapRect.left + canvasWrap.clientLeft, boxT = wrapRect.top + canvasWrap.clientTop;
-    shapeSizeLabel.style.left = Math.min(d.mx - boxL + 14, wrapRect.width - shapeSizeLabel.offsetWidth - 6) + "px";
-    shapeSizeLabel.style.top = Math.min(d.my - boxT + 18, wrapRect.height - 26) + "px";
+    const rawL = d.isTouch ? (d.mx - boxL - shapeSizeLabel.offsetWidth / 2) : (d.mx - boxL + 14);
+    const rawT = d.isTouch ? (d.my - boxT - 44) : (d.my - boxT + 18);
+    shapeSizeLabel.style.left = Math.max(6, Math.min(rawL, wrapRect.width - shapeSizeLabel.offsetWidth - 6)) + "px";
+    shapeSizeLabel.style.top = Math.max(6, Math.min(rawT, wrapRect.height - 26)) + "px";
     if (!canvasWrap.contains(shapeSizeLabel)) canvasWrap.append(shapeSizeLabel);
     shapeSizeLabel.style.display = "block";
   }
@@ -1292,7 +1410,7 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
   // 空状态点击区域即可上传; 拖拽上传保留; 右上角 ✖ 移除图片
   placeholder.style.cursor = "pointer";
   placeholder.addEventListener("click", () => fileInput.click());
-  registerPasteImageZone(canvasWrap, (files) => loadFiles(files), () => !!state.baseImage);
+  registerPasteImageZone(canvasWrap, (files) => loadFiles(files), () => !!state.image);
   // 统一加载: 选择/拖入都整体替换当前图片
   function loadFiles(fileList) {
     if (!fileList || !fileList.length) return;
@@ -1365,22 +1483,53 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     applyView();
   }, { passive: false });
 
+  // 左下角触控/快捷缩放与平移控制条 (移动端双指缩放之外的直观按钮)
+  function zoomAtCenter(factor) {
+    if (!state.image) return;
+    const r = compositeCanvas.getBoundingClientRect();
+    const cx = r.width / 2;
+    const cy = r.height / 2;
+    const newScale = Math.min(VIEW_MAX, Math.max(VIEW_MIN, view.scale * factor));
+    if (newScale === view.scale) return;
+    const ratio = newScale / view.scale;
+    view.x = cx - (cx - view.x) * ratio;
+    view.y = cy - (cy - view.y) * ratio;
+    view.scale = newScale;
+    applyView();
+  }
+  const panToggleBtn = el("button", { class: "editor-zoom-btn", type: "button", text: "✋", title: "单指拖动画布平移 (开启后不涂抹)" });
+  panToggleBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    panMode = !panMode;
+    panToggleBtn.classList.toggle("active", panMode);
+    compositeCanvas.style.cursor = panMode ? "grab" : "";
+  });
+  const zoomOutBtn = el("button", { class: "editor-zoom-btn", type: "button", text: "−", title: "缩小画布" });
+  zoomOutBtn.addEventListener("click", (e) => { e.stopPropagation(); zoomAtCenter(1 / 1.25); });
+  const zoomInBtn = el("button", { class: "editor-zoom-btn", type: "button", text: "+", title: "放大画布" });
+  zoomInBtn.addEventListener("click", (e) => { e.stopPropagation(); zoomAtCenter(1.25); });
+  const zoomControls = el("div", { class: "editor-zoom-controls", hidden: true }, [zoomOutBtn, zoomInBtn, panToggleBtn]);
+
   function updateRemoveBtn() {
     const show = state.image ? "flex" : "none";
     removeOverlayBtn.style.display = show;
     restoreBtn.style.display = show;
+    zoomControls.hidden = !state.image;
   }
 
   function clearImage() {
     state.image = null;
     state.sourceFile = null;
     state.sourcePath = null;
+    panMode = false;
+    panToggleBtn.classList.remove("active");
+    canvasWrap.classList.remove("has-image");
     hideBrushCursor();
     hideShapeSizeLabel();
     resetHistory();
     [bgCanvas, maskCanvas, doodleCanvas].forEach((c) => ctx(c).clearRect(0, 0, c.width, c.height));
     clear(canvasWrap);
-    canvasWrap.append(placeholder, restoreBtn, removeOverlayBtn);
+    canvasWrap.append(placeholder, restoreBtn, removeOverlayBtn, zoomControls);
     updateRemoveBtn();
     if (onChange) onChange();
   }
@@ -1656,7 +1805,7 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     wrap.append(canvasWrap, tools);
     overlay.remove();
     overlay = null;
-    document.body.style.overflow = "";
+    lockBodyScroll(false);
     // 画布显示尺寸变了: 手柄半径按新缩放重画一遍 (否则退出全屏后看着会突然变小)
     renderComposite();
   }
@@ -1673,7 +1822,7 @@ export function imageEditor(container, { onChange, onImageLoad, onOutpaintSizeCh
     // 把画布和工具栏移入遮罩层
     bodyRow.append(canvasWrap, tools);
     document.body.append(overlay);
-    document.body.style.overflow = "hidden";
+    lockBodyScroll(true);
     // 同上: 进全屏后画布变大, 手柄半径按新缩放重画, 否则看着会突然变大
     renderComposite();
   }

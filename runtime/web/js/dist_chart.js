@@ -294,15 +294,15 @@ function bindChartTooltip(canvas) {
     }
   };
 
-  canvas.addEventListener("mousemove", (e) => {
+  const inspectAt = (clientX, clientY, isTouch = false) => {
     const d = canvas.__chartData;
     if (!d) return;
     // canvas 可能被 CSS 缩放显示, 需把屏幕坐标换算回画布内部像素, 否则悬停会偏移
     const rect = canvas.getBoundingClientRect();
     const sx = rect.width ? canvas.width / rect.width : 1;
     const sy = rect.height ? canvas.height / rect.height : 1;
-    const x = (e.clientX - rect.left) * sx;
-    const y = (e.clientY - rect.top) * sy;
+    const x = (clientX - rect.left) * sx;
+    const y = (clientY - rect.top) * sy;
     const bar = d.bars.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y - 1 && y <= b.y + b.h + 1);
     if (!bar) {
       tip.classList.add("hidden");
@@ -328,17 +328,32 @@ function bindChartTooltip(canvas) {
     tip.classList.remove("hidden");
     const tw = tip.offsetWidth || 150;
     const th = tip.offsetHeight || 60;
-    let tx = e.clientX + 14;
-    let ty = e.clientY + 14;
-    if (tx + tw > window.innerWidth - 8) tx = e.clientX - tw - 14;
-    if (ty + th > window.innerHeight - 8) ty = e.clientY - th - 14;
-    tip.style.left = tx + "px";
-    tip.style.top = ty + "px";
-  });
+    let tx = isTouch ? (clientX - tw / 2) : (clientX + 14);
+    let ty = isTouch ? (clientY - th - 20) : (clientY + 14);
+    tx = Math.max(8, Math.min(tx, window.innerWidth - tw - 8));
+    if (ty + th > window.innerHeight - 8) ty = clientY - th - 14;
+    if (ty < 8) ty = clientY + 18;
+    tip.style.left = Math.round(tx) + "px";
+    tip.style.top = Math.round(ty) + "px";
+  };
 
-  canvas.addEventListener("mouseleave", () => {
+  const clearTip = () => {
     tip.classList.add("hidden");
     restore();
     canvas._hoverBar = null;
+  };
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch" && e.buttons === 0) return;
+    inspectAt(e.clientX, e.clientY, e.pointerType === "touch");
+  });
+  canvas.addEventListener("pointerdown", (e) => {
+    inspectAt(e.clientX, e.clientY, e.pointerType === "touch");
+  });
+  canvas.addEventListener("pointerleave", (e) => {
+    if (e.pointerType !== "touch") clearTip();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (e.target !== canvas && canvas._hoverBar != null) clearTip();
   });
 }

@@ -131,6 +131,24 @@ export async function render(container, ctx) {
     wheelReset = setTimeout(() => { wheelLock = false; }, 600);
   }, { passive: false });
 
+  // 移动端左右滑动翻页 (支持手势切换支持/鸣谢页卡)
+  let swX = 0, swY = 0, swActive = false;
+  pagerViewport.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) { swActive = false; return; }
+    swX = e.touches[0].clientX;
+    swY = e.touches[0].clientY;
+    swActive = true;
+  }, { passive: true });
+  pagerViewport.addEventListener("touchend", (e) => {
+    if (!swActive || !e.changedTouches.length) return;
+    swActive = false;
+    const dx = e.changedTouches[0].clientX - swX;
+    const dy = Math.abs(e.changedTouches[0].clientY - swY);
+    if (Math.abs(dx) > 50 && Math.abs(dx) > dy * 1.4) {
+      gotoPage(pagerIdx + (dx < 0 ? 1 : -1));
+    }
+  }, { passive: true });
+
   container.append(el("div", { class: "sponsor-pager" }, [pagerViewport, nav]));
 }
 

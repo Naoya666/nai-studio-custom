@@ -4,8 +4,8 @@
 import { el, clear, toast, imageDropZone, copyText } from "../ui.js";
 import { post } from "../api.js";
 import { renderTabs } from "../components.js";
-import { setGenerateState, getC, stripTextSection } from "./generate.js?v=20261204h";
-import { showView } from "../app.js?v=20261204h";
+import { setGenerateState, getC, stripTextSection } from "./generate.js?v=20261206m";
+import { showView } from "../app.js?v=20261206m";
 
 let S = null;
 
@@ -435,7 +435,7 @@ function renderRead(body) {
   // 图片选择/拖入/外部设置经 onChange 触发读取; 关闭图片 (✖) 清空并隐藏全部信息
 
   // 图片与右侧信息 1:1 平分宽度; 右侧 JSON 树可能很长, 左侧不强制等高
-  const rdLayout = el("div", { class: "grid", style: "grid-template-columns:1fr 1fr;align-items:start;" });
+  const rdLayout = el("div", { class: "grid split-grid-half" });
   rdLayout.append(el("div", { class: "card", style: "margin:0;display:flex;flex-direction:column;" }, [picker.node, el("div", { style: "margin-top:10px;" }, [sendBtn])]), box);
   body.append(rdLayout);
 }
@@ -594,7 +594,7 @@ function renderTagger(body) {
   });
 
   body.append(
-    el("div", { class: "grid", style: "grid-template-columns:1fr 1.4fr;" }, [
+    el("div", { class: "grid split-grid-tagger" }, [
       el("div", { class: "card", style: "margin:0;" }, [
         picker.node,
         el("div", { class: "field" }, [el("label", { text: "反推模型（云端免费运行，不扣额度）" }), modelSel]),

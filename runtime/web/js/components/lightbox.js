@@ -1,7 +1,7 @@
 // ============================================================
 // 全窗口看图 (Lightbox): 单击缩放, 点空白或 Esc 关闭
 // ============================================================
-import { el } from "../ui.js";
+import { el, lockBodyScroll } from "../ui.js";
 
 // ---------------- 全窗口看图 (Lightbox) ----------------
 
@@ -17,7 +17,12 @@ export function openLightbox(src, name = "") {
     zoomed = !zoomed;
     overlay.classList.toggle("zoomed", zoomed);
   });
-  const close = () => { _closeLightbox = null; document.removeEventListener("keydown", onKey); overlay.remove(); };
+  const close = () => {
+    _closeLightbox = null;
+    document.removeEventListener("keydown", onKey);
+    lockBodyScroll(false);
+    overlay.remove();
+  };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   overlay.append(
     el("button", { class: "lightbox-close", text: "✖", onclick: (e) => { e.stopPropagation(); close(); } }),
@@ -26,6 +31,7 @@ export function openLightbox(src, name = "") {
   );
   overlay.addEventListener("click", close);
   document.addEventListener("keydown", onKey);
+  lockBodyScroll(true);
   document.body.append(overlay);
   _closeLightbox = close;
 }

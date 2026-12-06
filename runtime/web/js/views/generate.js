@@ -9,16 +9,16 @@
 //                右 3/5: 输出图片 (整块固定在可视区内)
 // 两种界面共用同一批控件与事件绑定, 只是摆放顺序不同 (buildClassicLayout / buildWideLayout)。
 // ============================================================
-import { $, $$, el, clear, toast, bus, sliderRow, edgeScroll, imageDropZone, fileDropZone, wireAutocomplete, wildcardsButton, confirmDialog } from "../ui.js";
+import { $, $$, el, clear, toast, bus, sliderRow, edgeScroll, imageDropZone, fileDropZone, wireAutocomplete, wildcardsButton, confirmDialog, isCoarsePointer } from "../ui.js";
 import { get, post, imageUrl, fetchLast, openDir, uploadFiles } from "../api.js";
 import { gallery, imageEditor, roleList, characterRegionPicker } from "../components.js";
 import { openWildcardsModal } from "../wildcardsModal.js";
 
-import {profilePanel} from "../styleProfiles.js?v=20261204h";
-import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261204h";
-import { wireAtWildcards } from "../components/atWildcards.js?v=20261204h";
-import { openDanbooruModal } from "../components/danbooruModal.js?v=20261204h";
-import { openPoseWearModal } from "../components/posewearModal.js?v=20261204h";
+import {profilePanel} from "../styleProfiles.js?v=20261206m";
+import { attachTagCapsules, stripMutedTags, hasMutedTags } from "../components/tagCapsules.js?v=20261206m";
+import { wireAtWildcards } from "../components/atWildcards.js?v=20261206m";
+import { openDanbooruModal } from "../components/danbooruModal.js?v=20261206m";
+import { openPoseWearModal } from "../components/posewearModal.js?v=20261206m";
 let style;
 function attachProfiles(card) {
   style = profilePanel(C, applyModelChange, scheduleEstimate);
@@ -176,6 +176,52 @@ export async function render(container, ctx) {
   bindEvents();
   wireOutputActions();
   updateAnlasBadge();
+  attachMobileGenDock(container);
+}
+
+/** 移动端吸底快捷生图栏: 镜像主生成/停止按钮状态, 并支持在参数与成图区之间一键跳转 */
+function attachMobileGenDock(container) {
+  if (!C.generateBtn || !C.stopBtn) return;
+  const dockGen = el("button", { class: "btn btn-primary dock-gen-btn", type: "button", text: C.generateBtn.textContent });
+  const dockStop = el("button", { class: "btn btn-danger dock-stop-btn", type: "button", text: "⏹ 停止" });
+  const dockJump = el("button", { class: "btn dock-jump-btn", type: "button", text: "🖼️ 成图" });
+
+  const syncDock = () => {
+    dockGen.textContent = C.generateBtn.textContent || "🚀 开始生成";
+    dockGen.disabled = !!C.generateBtn.disabled;
+    dockStop.disabled = !!C.stopBtn.disabled;
+  };
+  syncDock();
+  try {
+    const mo = new MutationObserver(syncDock);
+    mo.observe(C.generateBtn, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    mo.observe(C.stopBtn, { attributes: true, attributeFilter: ["disabled"] });
+  } catch {}
+
+  dockGen.addEventListener("click", () => {
+    C.generateBtn.click();
+    const out = container.querySelector(".output-card");
+    if (out) setTimeout(() => out.scrollIntoView({ behavior: "smooth", block: "start" }), 180);
+  });
+  dockStop.addEventListener("click", () => C.stopBtn.click());
+  dockJump.addEventListener("click", () => {
+    const scroller = document.getElementById("main");
+    const out = container.querySelector(".output-card");
+    if (!scroller || !out) return;
+    const outRect = out.getBoundingClientRect();
+    const scRect = scroller.getBoundingClientRect();
+    // 已在成图区附近就回到顶部编辑提示词, 否则直达成图区
+    if (outRect.top < scRect.top + 160) {
+      scroller.scrollTo({ top: 0, behavior: "smooth" });
+      dockJump.textContent = "🖼️ 成图";
+    } else {
+      out.scrollIntoView({ behavior: "smooth", block: "start" });
+      dockJump.textContent = "⬆️ 顶部";
+    }
+  });
+
+  const dock = el("div", { class: "mobile-gen-dock" }, [dockGen, dockStop, dockJump]);
+  container.append(dock);
 }
 
 /** 原版界面: 单条工具条 (模型+Mode / 数量+生成) + 提示词卡片, 下方左右两栏 (页签 / 输出) */
@@ -830,10 +876,10 @@ function buildOutputViewer(container, images) {
     }, 1500);
   }
   prevBtn.addEventListener("click", (e) => { e.stopPropagation(); stopAuto(); idx = (idx - 1 + images.length) % images.length; updateView(); });
-  prevBtn.addEventListener("mouseenter", () => startAuto(-1));
+  prevBtn.addEventListener("mouseenter", () => { if (!isCoarsePointer()) startAuto(-1); });
   prevBtn.addEventListener("mouseleave", stopAuto);
   nextBtn.addEventListener("click", (e) => { e.stopPropagation(); stopAuto(); idx = (idx + 1) % images.length; updateView(); });
-  nextBtn.addEventListener("mouseenter", () => startAuto(1));
+  nextBtn.addEventListener("mouseenter", () => { if (!isCoarsePointer()) startAuto(1); });
   nextBtn.addEventListener("mouseleave", stopAuto);
   // 悬停在主图左右各 30% 区域也触发自动翻页 (与箭头按钮联动), 点击直接切换。
   // 性能: getBoundingClientRect() 会强制同步布局, 原先每个 mousemove 都调用一次
@@ -856,18 +902,42 @@ function buildOutputViewer(container, images) {
     outputViewerOnViewport = null;
   };
 
+  // 移动端左右滑动切换上下张图片
+  let swipeX = 0, swipeY = 0, swipeActive = false, suppressClickUntil = 0;
+  mainWrap.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) { swipeActive = false; return; }
+    swipeX = e.touches[0].clientX;
+    swipeY = e.touches[0].clientY;
+    swipeActive = true;
+  }, { passive: true });
+  mainWrap.addEventListener("touchend", (e) => {
+    if (!swipeActive || !e.changedTouches.length) return;
+    swipeActive = false;
+    const dx = e.changedTouches[0].clientX - swipeX;
+    const dy = Math.abs(e.changedTouches[0].clientY - swipeY);
+    if (Math.abs(dx) > 42 && Math.abs(dx) > dy * 1.3) {
+      suppressClickUntil = Date.now() + 350;
+      stopAuto();
+      idx = dx < 0 ? (idx + 1) % images.length : (idx - 1 + images.length) % images.length;
+      updateView();
+    }
+  }, { passive: true });
+
   mainWrap.addEventListener("click", (e) => {
+    if (Date.now() < suppressClickUntil) return;
     const rel = relX(e.clientX);
     if (rel < 0.3) { stopAuto(); idx = (idx - 1 + images.length) % images.length; updateView(); }
     else if (rel > 0.7) { stopAuto(); idx = (idx + 1) % images.length; updateView(); }
   });
   mainWrap.addEventListener("mouseenter", (e) => {
+    if (isCoarsePointer()) return;
     refreshRect();
     const rel = relX(e.clientX);
     if (rel < 0.3) startAuto(-1);
     else if (rel > 0.7) startAuto(1);
   });
   mainWrap.addEventListener("mousemove", (e) => {
+    if (isCoarsePointer()) return;
     if (autoTimer || autoDelay) return;
     const rel = relX(e.clientX);
     mainWrap.classList.toggle("auto-flip-left", rel < 0.3);
@@ -914,6 +984,7 @@ function buildOutputViewer(container, images) {
 
   // 单击主图放大 (单图时不设热区; 多图时左右 30% 翻页热区仍交给 mainWrap 翻页, 避免放大与翻页同时触发)
   mainImg.addEventListener("click", async (e) => {
+    if (Date.now() < suppressClickUntil) return;
     if (images.length > 1) {
       const rect = mainWrap.getBoundingClientRect();
       const rel = (e.clientX - rect.left) / rect.width;
@@ -2373,8 +2444,8 @@ function wireOutputActions() {
   sendPnginfoBtn.addEventListener("click", async () => {
     if (!lastOutputPath) return;
     const path = lastOutputPath;
-    const { showView } = await import("../app.js?v=20261204h");
-    const pnginfoMod = await import("./pnginfo.js?v=20261204h");
+    const { showView } = await import("../app.js?v=20261206m");
+    const pnginfoMod = await import("./pnginfo.js?v=20261206m");
     await showView("pnginfo");
     // openWithImage: 渲染完成后经模块命名空间实时取用 (pnginfoPicker 是 export let, 首渲染才赋值),
     // 并强制切回"读取信息"页签 —— 否则上次停留的反推/抹除页签会一直显示旧图片, 看起来像"发送了以前的图"

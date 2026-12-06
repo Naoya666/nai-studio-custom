@@ -124,6 +124,9 @@ export function characterRegionPicker({
     box.style.width = Math.round(cw) + "px";
     box.style.height = Math.round(ch) + "px";
   }
+  try {
+    new ResizeObserver(() => { if (node.clientWidth > 0) layout(); }).observe(node);
+  } catch {}
 
   /** 新增角色的默认位置 (grid: 找第一个空格子; free: 均布错开) */
   function defaultEntry(i) {
@@ -191,7 +194,7 @@ export function characterRegionPicker({
     } else if (mode === "grid") {
       info.textContent = selected >= 0
         ? "📍 正在放置 角色 #" + (selected + 1) + " — 点击网格小格 (A1-E5) 确定位置"
-        : "👆 点击左侧角色卡片选中后, 再点击网格小格 (A1-E5) 确定位置";
+        : "👆 点击角色卡片选中后, 再点击网格小格 (A1-E5) 确定位置";
     } else {
       info.textContent = selected >= 0
         ? "📍 角色 #" + (selected + 1) + " 已选中 — 拖动圆形图标自由定位"

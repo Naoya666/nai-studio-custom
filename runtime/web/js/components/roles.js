@@ -103,8 +103,9 @@ export function roleList(container, {
         if (!cell || typeof cell !== "object" || !cell.id) return;
         const ctrl = controls[cell.id];
         if (!ctrl) return;
-        ctrl.node.style.gridRow = cell.r + (cell.rs && cell.rs > 1 ? " / span " + cell.rs : "");
-        ctrl.node.style.gridColumn = cell.c + (cell.cs && cell.cs > 1 ? " / span " + cell.cs : "");
+        ctrl.node.classList.add("role-grid-placed");
+        ctrl.node.style.setProperty("--role-gr", cell.r + (cell.rs && cell.rs > 1 ? " / span " + cell.rs : ""));
+        ctrl.node.style.setProperty("--role-gc", cell.c + (cell.cs && cell.cs > 1 ? " / span " + cell.cs : ""));
         body.append(ctrl.node);
       });
     } else {

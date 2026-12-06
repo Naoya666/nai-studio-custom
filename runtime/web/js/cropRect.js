@@ -200,16 +200,16 @@ export function cropHandleCenter(rect, bounds) {
  * @param {number} scale 画布缩放 = 屏幕 CSS 像素 / 图像像素 (见 components.js 的 canvasScale)
  * @returns {number} 屏幕上半径恒为 CROP_HANDLE_SCREEN_R
  */
-export function cropHandleRadius(scale) {
+export function cropHandleRadius(scale, screenR = CROP_HANDLE_SCREEN_R) {
   const s = Number(scale) > 0 ? Number(scale) : 1;
-  return CROP_HANDLE_SCREEN_R / s;
+  return screenR / s;
 }
 
 /** 指针 (图像坐标) 是否压在手柄上; 方形判定, 比圆形稍微好点一些 */
-export function hitCropHandle(rect, px, py, scale, bounds) {
+export function hitCropHandle(rect, px, py, scale, bounds, screenR = CROP_HANDLE_SCREEN_R) {
   if (!rect) return false;
   const c = cropHandleCenter(rect, bounds);
-  const r = cropHandleRadius(scale);
+  const r = cropHandleRadius(scale, screenR);
   return Math.abs(px - c.x) <= r && Math.abs(py - c.y) <= r;
 }
 

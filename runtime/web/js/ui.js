@@ -5,6 +5,23 @@
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+/** 判断当前设备是否为粗指针/触控主输入设备 (手机/平板) */
+export function isCoarsePointer() {
+  return !!(window.matchMedia && window.matchMedia("(pointer: coarse), (hover: none)").matches);
+}
+
+/** 模态弹窗引用计数式滚动锁定, 防止叠加弹窗提前解锁 */
+let _scrollLockCount = 0;
+export function lockBodyScroll(lock) {
+  if (lock) {
+    _scrollLockCount++;
+    document.body.classList.add("modal-scroll-lock");
+  } else {
+    _scrollLockCount = Math.max(0, _scrollLockCount - 1);
+    if (_scrollLockCount === 0) document.body.classList.remove("modal-scroll-lock");
+  }
+}
+
 export function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -240,7 +257,10 @@ function _ensureGlobalImagePaste() {
 export function imageDropZone({ label = null, placeholder = "点击选择、拖入或 Ctrl+V 粘贴图片", value = "", onChange = null, zoneClass = "", native = false, dropNative = false } = {}) {
   const isLocalHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   const useNative = !!(native && isLocalHost);
-  const effectivePlaceholder = placeholder === "点击选择或拖入图片" ? "点击选择、拖入或 Ctrl+V 粘贴图片" : placeholder;
+  let effectivePlaceholder = placeholder === "点击选择或拖入图片" ? "点击选择、拖入或 Ctrl+V 粘贴图片" : placeholder;
+  if (isCoarsePointer() && effectivePlaceholder === "点击选择、拖入或 Ctrl+V 粘贴图片") {
+    effectivePlaceholder = "点击从相册或文件选择图片";
+  }
   const wrap = el("div", { class: "field" });
   if (label) wrap.append(el("label", { text: label }));
   const zone = el("div", { class: "img-drop-zone" + (zoneClass ? " " + zoneClass : ""), tabindex: "0" });
@@ -413,8 +433,8 @@ export function edgeScroll(scrollEl, opts = {}) {
     const step = () => { scrollEl.scrollLeft += dir * speed; hoverRaf = requestAnimationFrame(step); };
     hoverRaf = requestAnimationFrame(step);
   }
-  left.addEventListener("mouseenter", () => startHover(-1));
-  right.addEventListener("mouseenter", () => startHover(1));
+  left.addEventListener("mouseenter", () => { if (!isCoarsePointer()) startHover(-1); });
+  right.addEventListener("mouseenter", () => { if (!isCoarsePointer()) startHover(1); });
   left.addEventListener("mouseleave", stopHover);
   right.addEventListener("mouseleave", stopHover);
   // 点击快速翻页 (约 3/4 屏)
@@ -479,27 +499,36 @@ export function toast(message, type = "info", _duration = 0) {
 export function confirmDialog(message, { danger = false } = {}) {
   return new Promise((resolve) => {
     const overlay = el("div", {
-      style: "position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:5200;display:flex;align-items:center;justify-content:center;",
+      style: "position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:5200;display:flex;align-items:center;justify-content:center;padding:12px;",
     });
+    const done = (v) => {
+      document.removeEventListener("keydown", onKey);
+      lockBodyScroll(false);
+      overlay.remove();
+      resolve(v);
+    };
+    const onKey = (e) => { if (e.key === "Escape") done(false); };
     const box = el("div", {
       class: "card dialog-solid",
-      style: "width:340px;animation:pop-in 0.2s ease;",
+      style: "width:min(360px, calc(100vw - 24px));max-height:90dvh;overflow-y:auto;animation:pop-in 0.2s ease;",
     }, [
       el("div", { class: "card-title", text: danger ? "⚠️ 确认操作" : "💭 请确认" }),
-      el("p", { style: "margin-bottom:16px;font-size:13.5px;", text: message }),
-      el("div", { style: "display:flex;gap:10px;justify-content:flex-end;" }, [
-        el("button", { class: "btn btn-sm", text: "取消", onclick: () => { overlay.remove(); resolve(false); } }),
+      el("p", { style: "margin-bottom:16px;font-size:13.5px;white-space:pre-line;", text: message }),
+      el("div", { style: "display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;" }, [
+        el("button", { class: "btn btn-sm", text: "取消", onclick: () => done(false) }),
         el("button", {
           class: danger ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary",
           text: "确定",
-          onclick: () => { overlay.remove(); resolve(true); },
+          onclick: () => done(true),
         }),
       ]),
     ]);
     overlay.append(box);
     overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) { overlay.remove(); resolve(false); }
+      if (e.target === overlay) done(false);
     });
+    document.addEventListener("keydown", onKey);
+    lockBodyScroll(true);
     document.body.append(overlay);
   });
 }
@@ -522,11 +551,12 @@ export function powerIcon(size = 15) {
 export function choiceDialog(title, message, choices) {
   return new Promise((resolve) => {
     const overlay = el("div", {
-      style: "position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:5200;display:flex;align-items:center;justify-content:center;",
+      style: "position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:5200;display:flex;align-items:center;justify-content:center;padding:12px;",
     });
     const onKey = (e) => { if (e.key === "Escape") done(null); };
     const done = (v) => {
       document.removeEventListener("keydown", onKey);
+      lockBodyScroll(false);
       overlay.remove();
       resolve(v);
     };
@@ -536,9 +566,9 @@ export function choiceDialog(title, message, choices) {
     } else {
       titleNode.textContent = title ?? "";
     }
-    const box = el("div", { class: "card dialog-solid", style: "width:340px;animation:pop-in 0.2s ease;" }, [
+    const box = el("div", { class: "card dialog-solid", style: "width:min(360px, calc(100vw - 24px));max-height:90dvh;overflow-y:auto;animation:pop-in 0.2s ease;" }, [
       titleNode,
-      el("p", { style: "margin-bottom:16px;font-size:13.5px;", text: message }),
+      el("p", { style: "margin-bottom:16px;font-size:13.5px;white-space:pre-line;", text: message }),
       el("div", { style: "display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;" },
         choices.map((c) => {
           const btn = el("button", {
@@ -554,6 +584,7 @@ export function choiceDialog(title, message, choices) {
     overlay.append(box);
     overlay.addEventListener("click", (e) => { if (e.target === overlay) done(null); });
     document.addEventListener("keydown", onKey);
+    lockBodyScroll(true);
     document.body.append(overlay);
   });
 }
@@ -563,22 +594,22 @@ export function choiceDialog(title, message, choices) {
 export function inputDialog(title, value = "", { placeholder = "", multiline = false } = {}) {
   return new Promise((resolve) => {
     const overlay = el("div", {
-      style: "position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:5200;display:flex;align-items:center;justify-content:center;",
+      style: "position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:5200;display:flex;align-items:center;justify-content:center;padding:12px;",
     });
     const input = multiline
       ? el("textarea", { rows: 4, placeholder })
       : el("input", { type: "text", placeholder });
     input.value = value || "";
     input.style.width = "100%";
-    const done = (v) => { document.removeEventListener("keydown", onKey); overlay.remove(); resolve(v); };
+    const done = (v) => { document.removeEventListener("keydown", onKey); lockBodyScroll(false); overlay.remove(); resolve(v); };
     const onKey = (e) => {
       if (e.key === "Escape") done(null);
       if (e.key === "Enter" && !multiline) { e.preventDefault(); done(input.value.trim() || null); }
     };
-    const box = el("div", { class: "card dialog-solid", style: "width:360px;animation:pop-in 0.2s ease;" }, [
+    const box = el("div", { class: "card dialog-solid", style: "width:min(380px, calc(100vw - 24px));max-height:90dvh;overflow-y:auto;animation:pop-in 0.2s ease;" }, [
       el("div", { class: "card-title", text: title || "" }),
       el("div", { class: "field" }, [input]),
-      el("div", { style: "display:flex;gap:10px;justify-content:flex-end;margin-top:12px;" }, [
+      el("div", { style: "display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap;" }, [
         el("button", { class: "btn btn-sm", text: "取消", onclick: () => done(null) }),
         el("button", { class: "btn btn-sm btn-primary", text: "确定", onclick: () => done(input.value.trim() || null) }),
       ]),
@@ -586,6 +617,7 @@ export function inputDialog(title, value = "", { placeholder = "", multiline = f
     overlay.append(box);
     overlay.addEventListener("click", (e) => { if (e.target === overlay) done(null); });
     document.addEventListener("keydown", onKey);
+    lockBodyScroll(true);
     document.body.append(overlay);
     setTimeout(() => { input.focus(); input.select?.(); }, 30);
   });
@@ -748,10 +780,11 @@ export function fileDropZone({ label = null, placeholder = "点击选择或拖�
       toast("选择文件失败: " + e.message, "error");
     }
   };
+  const isLocalHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   zone.addEventListener("click", (e) => {
     // 视频/音频控件区域 (播放按钮等) 不触发更换文件
     if (e.target.closest && e.target.closest(".file-media-el")) return;
-    if (directPath) pickDirect();
+    if (directPath && isLocalHost) pickDirect();
     else fileInput.click();
   });
   close.addEventListener("click", (e) => {
@@ -888,33 +921,45 @@ export function wireAutocomplete(textarea, wrap, opts = {}) {
   let lastKeyword = "";   // 当前列表对应的查询词 (光标移动后据此判断是否过期)
   let composing = false;  // 中文输入法组合中 (拼音未上屏) 不查询/不插入; 上屏由 compositionend 补查
 
-  /** 放置下拉: 跟随光标时贴着插入符下方 (放不下就往上弹), 并夹在视口内 */
+  /** 放置下拉: 跟随光标时贴着插入符下方 (放不下就往上弹), 并夹在可视视口 (含软键盘) 内 */
   function place() {
     if (!fixed) return;   // 非跟随模式: CSS 已经把列表贴在输入框下方
     const { x, y, lineH } = caretPoint(textarea);
-    const width = Math.max(Math.round(textarea.getBoundingClientRect().width), 360);
-    const h = list.offsetHeight;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vTop = vv ? vv.offsetTop : 0;
+    const vLeft = vv ? vv.offsetLeft : 0;
+    const width = Math.min(Math.max(220, vw - 16), Math.max(Math.round(textarea.getBoundingClientRect().width), 280));
     list.style.width = width + "px";
-    const left = Math.min(Math.max(x, 8), Math.max(8, vw - width - 8));
-    let top = y + lineH + 4;
-    if (top + h > vh - 8 && y - h - 4 > 8) top = y - h - 4;   // 下方放不下就翻到光标上方
+    const belowSpace = (vTop + vh) - (y + lineH + 4) - 8;
+    const aboveSpace = (y - 4) - vTop - 8;
+    const flipUp = belowSpace < 160 && aboveSpace > belowSpace;
+    const availH = Math.max(96, Math.min(280, flipUp ? aboveSpace : belowSpace));
+    list.style.maxHeight = Math.round(availH) + "px";
+    const h = Math.min(list.offsetHeight || availH, availH);
+    const left = Math.min(Math.max(x, vLeft + 8), Math.max(vLeft + 8, vLeft + vw - width - 8));
+    let top = flipUp ? (y - h - 4) : (y + lineH + 4);
+    top = Math.max(vTop + 8, Math.min(top, vTop + vh - h - 8));
     list.style.left = Math.round(left) + "px";
     list.style.top = Math.round(top) + "px";
   }
   if (fixed) {
-    // 页面/容器滚动、窗口缩放时重算位置 (输入框被移出 DOM 后顺手摘掉监听, 不留常驻回调)
+    // 页面/容器滚动、窗口缩放、软键盘弹起时重算位置 (输入框移出 DOM 后自动清理)
     const followViewport = () => {
       if (!textarea.isConnected) {
         window.removeEventListener("scroll", followViewport, true);
         window.removeEventListener("resize", followViewport);
+        window.visualViewport?.removeEventListener("resize", followViewport);
+        window.visualViewport?.removeEventListener("scroll", followViewport);
         return;
       }
       if (!list.classList.contains("hidden")) place();
     };
     window.addEventListener("scroll", followViewport, true);
     window.addEventListener("resize", followViewport);
+    window.visualViewport?.addEventListener("resize", followViewport);
+    window.visualViewport?.addEventListener("scroll", followViewport);
   }
   if (portalRoot) {
     // 输入框所在容器滚动时同步位置 (capture 捕获内部滚动); 监听挂在 portal 根上, 随弹窗销毁
@@ -952,6 +997,21 @@ export function wireAutocomplete(textarea, wrap, opts = {}) {
     if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
     return String(n);
   }
+  let listTouchInteracting = false;
+  let listTouchTimer = null;
+  const markListInteracting = () => {
+    listTouchInteracting = true;
+    textarea.dataset.suggestPicking = "1";
+    clearTimeout(listTouchTimer);
+    listTouchTimer = setTimeout(() => {
+      listTouchInteracting = false;
+      delete textarea.dataset.suggestPicking;
+    }, 380);
+  };
+  list.addEventListener("pointerdown", markListInteracting);
+  list.addEventListener("touchstart", markListInteracting, { passive: true });
+  list.addEventListener("scroll", markListInteracting, { passive: true });
+
   function renderItems(results, kw) {
     items = results;
     active = -1;
@@ -965,12 +1025,32 @@ export function wireAutocomplete(textarea, wrap, opts = {}) {
         it.zh ? el("span", { class: "s-zh" }, [em(it.zh, kw)]) : null,
         el("span", { class: "s-count", text: fmtCount(it.count) }),
       ]);
-      item.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        insertSuggestion(textarea, it.tag, opts);
-        hide();
+      // 鼠标立即插入 (mousedown 阻止失焦); 触控区分滚动与点按 (位移 < 8px 才选中)
+      let downY = 0, downX = 0, isTouchDown = false;
+      item.addEventListener("pointerdown", (e) => {
+        markListInteracting();
+        if (e.pointerType === "mouse") {
+          e.preventDefault();
+          insertSuggestion(textarea, it.tag, opts);
+          hide();
+          return;
+        }
+        isTouchDown = true;
+        downX = e.clientX;
+        downY = e.clientY;
       });
-      item.addEventListener("mousemove", () => setActive(i));
+      item.addEventListener("pointerup", (e) => {
+        if (!isTouchDown) return;
+        isTouchDown = false;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) < 8) {
+          e.preventDefault();
+          insertSuggestion(textarea, it.tag, opts);
+          hide();
+          textarea.focus();
+        }
+      });
+      item.addEventListener("pointercancel", () => { isTouchDown = false; });
+      item.addEventListener("mousemove", () => { if (!isCoarsePointer()) setActive(i); });
       list.append(item);
     });
     if (results.length) {
@@ -1043,7 +1123,12 @@ export function wireAutocomplete(textarea, wrap, opts = {}) {
     scheduleSuggest();
   });
 
-  textarea.addEventListener("blur", () => setTimeout(hide, 200));
+  textarea.addEventListener("blur", () => {
+    setTimeout(() => {
+      if (listTouchInteracting) return;
+      hide();
+    }, 220);
+  });
 
   // 光标移到别的标签上 (点鼠标 / 左右方向键 / Home End) 时旧列表就不对了, 直接收起
   function syncCaret() {
@@ -1139,6 +1224,8 @@ export function sliderRow(spec) {
 const fsApi = new WeakMap();
 
 export function initFancySelects() {
+  // 纯触控移动设备保留系统原生 <select> 选择器 (原生滚轮/底部面板更适配触控, 且不会被卡片 overflow 裁切)
+  if (isCoarsePointer()) return;
   if (initFancySelects._installed || typeof MutationObserver === "undefined") return;
   initFancySelects._installed = true;
   // 性能: 这个 observer 监听整个 document.body 的 subtree, 应用里每一次列表重建
@@ -1209,6 +1296,13 @@ function enhanceSelect(sel) {
       // 关掉其它已打开的下拉
       $$(".fs-wrap.open").forEach((w) => { if (w !== wrapDiv) w.classList.remove("open"); });
       requestAnimationFrame(() => {
+        // 视口底边空间不足时自动向上展开, 避免被底边截断
+        const r = ctrl.getBoundingClientRect();
+        const below = window.innerHeight - r.bottom - 12;
+        const above = r.top - 12;
+        const flipUp = below < 180 && above > below;
+        list.style.top = flipUp ? "auto" : "";
+        list.style.bottom = flipUp ? "calc(100% + 4px)" : "";
         const act = $(".fs-item.active", list);
         if (act) act.scrollIntoView({ block: "nearest" });
       });
@@ -1222,6 +1316,9 @@ function enhanceSelect(sel) {
     initFancySelects._docBound = true;
     document.addEventListener("click", () => {
       $$(".fs-wrap.open").forEach((w) => w.classList.remove("open"));
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") $$(".fs-wrap.open").forEach((w) => w.classList.remove("open"));
     });
   }
   sel.addEventListener("change", () => { syncText(); markActive(); });
